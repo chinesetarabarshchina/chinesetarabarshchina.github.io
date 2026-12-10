@@ -21,39 +21,7 @@ let _recoveryToken = null;
     }
   }catch(_){}
 })();
-/* ═══════════════════════════════════════════════════════════════
-   ОБЯЗАТЕЛЬНЫЕ RLS ПОЛИТИКИ В SUPABASE (SQL Editor):
-
-   -- Все могут читать книги и главы (незарегистрированные тоже)
-   ALTER TABLE chapters ENABLE ROW LEVEL SECURITY;
-   ALTER TABLE books ENABLE ROW LEVEL SECURITY;
-
-   DROP POLICY IF EXISTS "chapters_select_all" ON chapters;
-   CREATE POLICY "chapters_select_all" ON chapters FOR SELECT USING (true);
-
-   DROP POLICY IF EXISTS "books_select_all" ON books;
-   CREATE POLICY "books_select_all" ON books FOR SELECT USING (true);
-
-   -- Только авторизованные могут добавлять/редактировать главы
-   DROP POLICY IF EXISTS "chapters_insert_auth" ON chapters;
-   CREATE POLICY "chapters_insert_auth" ON chapters FOR INSERT
-     WITH CHECK (auth.uid() IS NOT NULL);
-
-   DROP POLICY IF EXISTS "chapters_update_auth" ON chapters;
-   CREATE POLICY "chapters_update_auth" ON chapters FOR UPDATE
-     USING (auth.uid() IS NOT NULL);
-
-   DROP POLICY IF EXISTS "chapters_delete_auth" ON chapters;
-   CREATE POLICY "chapters_delete_auth" ON chapters FOR DELETE
-     USING (auth.uid() IS NOT NULL);
-
-   -- blog_posts, site_texts — все читают
-   DROP POLICY IF EXISTS "blog_posts_select_all" ON blog_posts;
-   CREATE POLICY "blog_posts_select_all" ON blog_posts FOR SELECT USING (true);
-
-   DROP POLICY IF EXISTS "site_texts_select_all" ON site_texts;
-   CREATE POLICY "site_texts_select_all" ON site_texts FOR SELECT USING (true);
-   ═══════════════════════════════════════════════════════════════ */
+/* RLS: administrative writes require server-verified administrator privileges. */
 // ══════════════════════════════════════════════════════════
 
 function onSiteDomReady(fn){if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',fn,{once:true});else setTimeout(fn,0);}
@@ -885,7 +853,7 @@ function openBookModal(id){
       '<div class="prog-label">'+prog.done+' / '+prog.total+' глав ('+prog.pct+'%)</div>'+
     '</div>':'';
   const tags = typeof b.tags === 'string' ? b.tags.split(',').map(t=>t.trim()).filter(Boolean) : (b.tags||[]);
-  const coverHtml=b.cover?'<img src="'+esc(b.cover)+'" style="max-width:100%;max-height:200px;object-fit:cover;margin-bottom:14px;border:1px solid var(--divider)">':'';
+  const coverHtml=safeImg(b.cover)?'<img src="'+safeImg(b.cover)+'" style="max-width:100%;max-height:200px;object-fit:cover;margin-bottom:14px;border:1px solid var(--divider)">':'';
   document.getElementById('book-modal-content').innerHTML=
     coverHtml+
     '<div class="modal-badge">'+esc(b.badge)+'</div>'+
@@ -1263,7 +1231,7 @@ function renderChaptersList(bookId){
       '</span>'+
       '<span class="chapter-date">'+esc(ch.date)+'</span>'+
       (isAdmin?'<button class="btn-sm" onclick="adminEditChapterFromReader('+bookId+','+idx+')">✎</button>'+
-               '<button class="btn-sm danger" onclick="adminDeleteChapter('+bookId+',\''+ch.id+'\')">✕</button>':'')+
+               '<button class="btn-sm danger" onclick="adminDeleteChapter('+bookId+',\''+jsq(ch.id)+'\')">✕</button>':'')+
     '</li>'+
     (!isAdmin&&!isBookUnlocked(bookId)&&isFreePreviewChapter(bookId,idx)&&firstLockedChapter(bookId)===idx+1?'<li style="display:block;padding:18px 0"><div class="locked-notice" style="margin:0"><p>Бесплатный отрывок заканчивается здесь.</p>'+previewPurchaseButton(bookId,idx+1,'Продолжить чтение →')+'</div></li>':'')).join(''):'<li style="color:var(--muted);padding:20px 0">Ничего не найдено.</li>';
   if(pages>1){
@@ -1291,7 +1259,7 @@ function _oldRenderChaptersList(bookId){
       '</span>'+
       '<span class="chapter-date">'+esc(ch.date)+'</span>'+
       (isAdmin?'<button class="btn-sm" onclick="adminEditChapterFromReader('+bookId+','+idx+')">✎</button>'+
-               '<button class="btn-sm danger" onclick="adminDeleteChapter('+bookId+',\''+ch.id+'\')">✕</button>':'')+
+               '<button class="btn-sm danger" onclick="adminDeleteChapter('+bookId+',\''+jsq(ch.id)+'\')">✕</button>':'')+
     '</li>').join('');
 }
 
@@ -1360,7 +1328,7 @@ async function _openChapterInner(bookId,chapIdx){
       '</div>'+
       '<div class="rtb-group">'+
         '<button class="rtb-btn" id="rtb-night" onclick="toggleReaderNight()">'+((_currentTheme==='dark'||_currentTheme==='night')?'☀ День':'🌙 Ночь')+'</button>'+
-        '<button class="rtb-btn" onclick="shareChapter('+bookId+',\''+ch.id+'\','+JSON.stringify(ch.title).replace(/"/g,'&quot;')+')">🔗 Поделиться</button>'+
+        '<button class="rtb-btn" onclick="shareChapter('+Number(bookId)+',\''+jsq(ch.id)+'\',\''+jsq(ch.title)+'\')">🔗 Поделиться</button>'+
       '</div>'+
     '</div>';
 
@@ -1410,7 +1378,7 @@ async function _openChapterInner(bookId,chapIdx){
   }
   markRead(bookId,chapIdx,ch.id);
   const fullText = chFull.text;
-  const imgHtml = chFull.img ? '<img src="'+esc(chFull.img)+'" class="chapter-img" alt="">' : '';
+  const imgHtml = safeImg(chFull.img) ? '<img src="'+safeImg(chFull.img)+'" class="chapter-img" alt="">' : '';
   const paras=(fullText||'').split('\n\n').map(p=>p.trim()).filter(Boolean);
   const _paid=!!(b&&b.access_enabled);
   const _wm=_paid?wmEncode(currentUser?String(currentUser.uid).replace(/-/g,''):'guest'):'';
@@ -1965,7 +1933,7 @@ async function testSupabaseConnection(){
     if(iErr){
       addLine('❌ <b>Шаг 3:</b> INSERT ошибка: <b>'+esc(iErr.message)+'</b> [code:'+esc(String(iErr.code||'none'))+'] ('+ms2+'мс)');
       if((iErr.code||'').includes('42501')||esc(iErr.message).includes('row-level')||esc(iErr.message).includes('policy')){
-        addLine('⚠️ <b>RLS блокирует INSERT!</b> Supabase → Table Editor → chapters → RLS → добавь:<br><code style="font-size:0.78rem">CREATE POLICY "insert_auth" ON chapters FOR INSERT WITH CHECK (auth.uid() IS NOT NULL);</code>');
+        addLine('⚠️ <b>RLS отклонила запись.</b> Проверьте права администратора и подтверждение двухфакторного входа. Не открывайте запись для всех пользователей.');
       } else if((iErr.code||'').includes('23503')||(iErr.code||'').includes('23502')){
         addLine('✓ <b>Шаг 3 фактически OK</b> (FK/NOT NULL ошибка — INSERT доходит до БД, RLS не блокирует).');
         addLine('✅ <b>Всё в порядке! Можно публиковать главы.</b>');
@@ -2156,7 +2124,7 @@ function adminCancelEdit(){
 let _docxLibraryPromise=null;
 function loadDocxLibrary(){
   if(window.mammoth)return Promise.resolve(window.mammoth);
-  if(!_docxLibraryPromise)_docxLibraryPromise=window.loadSiteDependency('https://cdn.jsdelivr.net/npm/mammoth@1.6.0/mammoth.browser.min.js',()=>window.mammoth,12000).catch(e=>{_docxLibraryPromise=null;throw e;});
+  if(!_docxLibraryPromise)_docxLibraryPromise=window.loadSiteDependency('vendor/mammoth-1.6.0.js',()=>window.mammoth,3500).catch(()=>window.loadSiteDependency('https://cdn.jsdelivr.net/npm/mammoth@1.6.0/mammoth.browser.min.js',()=>window.mammoth,12000)).catch(e=>{_docxLibraryPromise=null;throw e;});
   return _docxLibraryPromise;
 }
 let _docxParsed=[];
@@ -2272,8 +2240,8 @@ function renderAdminChapters(){
   list.innerHTML=chs.length?chs.map(ch=>
     '<div class="ch-row"><span class="ch-row-title">'+esc(ch.title)+(isScheduled(ch)?' <span style="color:var(--gold);font-size:0.8rem">⏰ '+esc(fmtDateTime(ch.publish_at))+'</span>':'')+'</span>'+
     '<span class="ch-row-date">'+esc(ch.date)+'</span>'+
-    '<button class="btn-sm" onclick="adminEditChapter('+bid+',\''+ch.id+'\')">✎ Ред.</button>'+
-    '<button class="btn-sm danger" onclick="adminDeleteChapter('+bid+',\''+ch.id+'\')">✕</button></div>').join('')
+    '<button class="btn-sm" onclick="adminEditChapter('+bid+',\''+jsq(ch.id)+'\')">✎ Ред.</button>'+
+    '<button class="btn-sm danger" onclick="adminDeleteChapter('+bid+',\''+jsq(ch.id)+'\')">✕</button></div>').join('')
     :'<p style="color:var(--muted);margin-top:8px">Глав ещё нет.</p>';
 }
 
@@ -2885,8 +2853,8 @@ async function doResetPassword(){
 function checkAuthAction(){
   const params = new URLSearchParams(window.location.search);
   const mode = params.get('mode');
-  const savedType = sessionStorage.getItem('_sbRecoveryType');
-  const savedAt = sessionStorage.getItem('_sbRecoveryAt');
+  let savedType=null,savedAt=null;
+  try{savedType=sessionStorage.getItem('_sbRecoveryType');savedAt=sessionStorage.getItem('_sbRecoveryAt');}catch(_){}
 
   if(mode === 'resetPassword' || savedType === 'recovery' || savedAt){
     if(savedAt) _recoveryToken = savedAt;
@@ -3111,3 +3079,5 @@ function subscribeChapterNotifs(){
   // Realtime WebSocket отключён — зависает на этом соединении
   // Уведомления обновляются при открытии колокольчика через loadNotifs()
 }
+
+window.__siteAppReady=true;

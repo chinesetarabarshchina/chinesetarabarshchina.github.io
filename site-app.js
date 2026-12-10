@@ -359,6 +359,7 @@ async function loadSiteData(){
 
   if(_firstLoad){ _firstLoad=false; hideLoading(); }
   if(!getData('books',[]).length)renderWorksGrid();
+  if(currentUser)loadNotifs();
   if(!_routed && getData('books',[]).length && getData('chapters',[]).length){ _routed=true; try{routeFromHash();}catch(e){console.warn('Invalid link',e);}}
   if(!_cache['comments']) _cache['comments']={};
   if(!_cache['users']) _cache['users']={};
@@ -545,7 +546,12 @@ async function handleAuthChange(event, session){
     if(event === 'INITIAL_SESSION' && currentUser && currentUser.uid === session.user.id) return;
 
     const u = session.user;
-    if(currentUser?.uid!==u.id){clearTimeout(_posDbTimer);clearTimeout(_posTimer);_posChapter=null;_cache['rp']={};_cache['subs']=[];_replyNotifs=[];_notifs=[];closeAccessModal();}
+    if(currentUser?.uid!==u.id){
+      clearTimeout(_posDbTimer);clearTimeout(_posTimer);_posChapter=null;_cache['rp']={};_cache['subs']=[];_replyNotifs=[];_notifs=[];closeAccessModal();
+      currentUser=null;_cache['access']=[];_cache['access_uid']=null;
+      renderNav();showAdminBars(false);
+      if(['chapter','admin','profile','forum-thread'].some(p=>document.getElementById('page-'+p)?.classList.contains('active')))showPageRaw('main');
+    }
     let {data:profile,error:profileError} = await sb.from('users').select('*').eq('id', u.id).maybeSingle();
     if(_liveAccessToken?.user?.id!==u.id)return;
     if(profileError){_alert('Не удалось загрузить профиль. Проверьте подключение и повторите вход.');return;}
@@ -580,7 +586,9 @@ async function handleAuthChange(event, session){
     const fbtn = document.getElementById('forum-new-btn');
     if(fbtn) fbtn.style.display = '';
   } else {
+    if(_liveAccessToken?.user?.id)return;
     resetAdminMfaSetup();
+    if(['chapter','admin','profile','forum-thread'].some(p=>document.getElementById('page-'+p)?.classList.contains('active')))showPageRaw('main');
     clearTimeout(_posDbTimer);clearTimeout(_posTimer);_posChapter=null;_cache['rp']={};_cache['subs']=[];_replyNotifs=[];_notifs=[];closeAccessModal();
     currentUser=null; _cache['access']=[];_cache['access_uid']=null;renderNav(); showAdminBars(false);
     renderWorksGrid(); renderBlogPosts(); renderSaved();
@@ -591,8 +599,10 @@ async function handleAuthChange(event, session){
 
 // ═══ ПРОГРЕСС ЧТЕНИЯ ══════════════════════════
 function getRP(){ return _cache['rp']||{}; }
+function readerStorageKey(base){return currentUser?.uid?base+':'+currentUser.uid:base;}
+function readerLocalMap(base){try{const data=JSON.parse(localStorage.getItem(readerStorageKey(base))||'{}');return data&&typeof data==='object'&&!Array.isArray(data)?data:{};}catch(_){return {};}}
 async function markRead(bookId,chapIdx,chId){
-  try{ const lc=JSON.parse(localStorage.getItem('_lastCh')||'{}'); lc[bookId]=String(chId); localStorage.setItem('_lastCh',JSON.stringify(lc)); }catch(_){}
+  try{const lc=readerLocalMap('_lastCh');lc[bookId]=String(chId);localStorage.setItem(readerStorageKey('_lastCh'),JSON.stringify(lc));}catch(_){}
   if(!currentUser)return;
   const rp=getRP();
   if(chId!=null) rp['last_'+bookId]=String(chId);
@@ -1036,15 +1046,23 @@ function closeAccessModal(){
   document.getElementById('access-modal').classList.remove('active');
   _pendingAccessAction=null;
 }
+let _accessCodeBusy=false;
 async function submitAccessCode(){
-  if(!_pendingAccessAction) return closeAccessModal();
-  const {bookId,action}=_pendingAccessAction;
+  if(!_pendingAccessAction||_accessCodeBusy)return;
+  const pending=_pendingAccessAction,uid=currentUser?.uid||null;
+  const {bookId,action}=pending;
   const entered=(document.getElementById('access-code-input').value||'').trim();
-  const {data:ok,error}=await sb.rpc('check_book_code',{p_book_id:Number(bookId),p_code:entered});
+  if(!entered||entered.length>256){showMsg(document.getElementById('access-msg'),'Введите корректный код.','error');return;}
+  _accessCodeBusy=true;
+  let result;
+  try{result=await sb.rpc('check_book_code',{p_book_id:Number(bookId),p_code:entered});}catch(e){result={error:{message:e?.message||'Ошибка подключения'}};}finally{_accessCodeBusy=false;}
+  if(_pendingAccessAction!==pending||(currentUser?.uid||null)!==uid)return;
+  const {data:ok,error}=result;
   if(error){ document.getElementById('access-msg').innerHTML='<p style="color:var(--red)">Ошибка проверки: '+esc(error.message)+'</p>'; return; }
   if(ok===true){
     setBookCode(bookId,entered);
-    if(currentUser){ try{ await sb.rpc('redeem_book_code',{p_book_id:Number(bookId),p_code:entered}); await loadAccess(); }catch(_){} }
+    if(currentUser){try{await sb.rpc('redeem_book_code',{p_book_id:Number(bookId),p_code:entered});if((currentUser?.uid||null)===uid)await loadAccess();}catch(_){}}
+    if(_pendingAccessAction!==pending||(currentUser?.uid||null)!==uid)return;
     const unlocked=getUnlockedBooks();
     unlocked[String(bookId)]=true;
     try{localStorage.setItem('_unlockedBooks',JSON.stringify(unlocked));}catch(_){}
@@ -1228,7 +1246,7 @@ async function toggleSub(bookId){
 function getLastChapId(bookId){
   const rp=getRP();
   if(rp['last_'+bookId]) return rp['last_'+bookId];
-  try{ return (JSON.parse(localStorage.getItem('_lastCh')||'{}'))[bookId]||null; }catch(_){ return null; }
+  return readerLocalMap('_lastCh')[bookId]||null;
 }
 function continueBtn(bookId,cls){
   const id=getLastChapId(bookId); if(!id) return '';
@@ -1479,12 +1497,12 @@ async function _openChapterInner(bookId,chapIdx){
 let _appReady=false;
 // ═══ ЗАКЛАДКА НА АБЗАЦЕ ═══
 let _posChapter=null, _posTimer=null, _posDbTimer=null, _posRestoring=false;
-function _posStore(){ try{ return JSON.parse(localStorage.getItem('_readPos')||'{}'); }catch(_){ return {}; } }
+function _posStore(){return readerLocalMap('_readPos');}
 function getReadPos(bookId,chId){
   const local=_posStore()[bookId];
   const acc=getRP()['pos_'+bookId];
   const pick=[local,acc].filter(x=>x&&String(x.ch)===String(chId)).sort((a,b)=>(b.t||0)-(a.t||0))[0];
-  return pick?pick.p:0;
+  return pick&&Number.isSafeInteger(Number(pick.p))&&Number(pick.p)>=0?Number(pick.p):0;
 }
 function currentParaIdx(){
   const ps=document.querySelectorAll('#chapter-content p[data-p]');
@@ -1505,12 +1523,12 @@ function saveReadPosThrottled(){
     if(total && p>=total-2) p=0; // дочитал до конца — место не храним
     const entry={ch:chId,p:p,t:Date.now()};
     const st=_posStore(); st[bookId]=entry;
-    try{ localStorage.setItem('_readPos',JSON.stringify(st)); }catch(_){}
+    try{ localStorage.setItem(readerStorageKey('_readPos'),JSON.stringify(st)); }catch(_){}
     if(currentUser){
       const rp=getRP(); rp['pos_'+bookId]=entry; _cache['rp']=rp;
       clearTimeout(_posDbTimer);
       const uid=currentUser.uid,snapshot=JSON.parse(JSON.stringify(rp));
-      _posDbTimer=setTimeout(()=>{if(currentUser?.uid===uid)sb.from('users').update({read_progress:snapshot}).eq('id',uid).then(()=>{}).catch(()=>{});},8000);
+      _posDbTimer=setTimeout(()=>{_posDbTimer=null;if(currentUser?.uid===uid)sb.from('users').update({read_progress:JSON.parse(JSON.stringify(getRP()))}).eq('id',uid).then(()=>{}).catch(()=>{});},8000);
     }
   },400);
 }

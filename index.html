@@ -2609,6 +2609,7 @@ async function handleAuthChange(event, session){
     const fbtn = document.getElementById('forum-new-btn');
     if(fbtn) fbtn.style.display = '';
   } else {
+    resetAdminMfaSetup();
     currentUser=null; renderNav(); showAdminBars(false);
     renderWorksGrid(); renderBlogPosts(); renderSaved();
     const fbtn = document.getElementById('forum-new-btn');
@@ -2708,6 +2709,7 @@ async function renderAdminMfa(){
 async function enrollAdminMfa(){
   if(!currentUser||currentUser.role!=='admin')return;
   const btn=document.getElementById('admin-mfa-enroll'),msg=document.getElementById('admin-mfa-msg');
+  const uid=currentUser.uid;
   btn.disabled=true;
   try{
     const {data:existing,error:listError}=await sb.auth.mfa.listFactors();
@@ -2722,6 +2724,7 @@ async function enrollAdminMfa(){
     const {data,error}=await sb.auth.mfa.enroll({factorType:'totp',friendlyName:'Китайская тарабарщина'});
     if(error)throw error;
     if(!data?.id||!data?.totp?.secret)throw new Error('Настройка не получена');
+    if(!currentUser||currentUser.uid!==uid||!document.getElementById('page-profile').classList.contains('active'))return;
     _adminMfaFactor=data.id;
     const qr=document.getElementById('admin-mfa-qr');
     if(typeof data.totp.qr_code==='string'&&data.totp.qr_code.startsWith('data:image/')){
@@ -3528,6 +3531,7 @@ function updateReadProgress(){
   bar.style.display='block'; bar.style.width=pct+'%';
 }
 function showPageRaw(name){
+  if(name!=='profile') resetAdminMfaSetup();
   if(name!=='chapter'){ const t=document.getElementById('typo-btn'); if(t)t.style.display='none'; }
   setTimeout(updateReadProgress,0);
   // Уходим со страницы главы — закрываем канал комментариев

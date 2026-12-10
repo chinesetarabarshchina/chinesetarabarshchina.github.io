@@ -501,6 +501,7 @@ function clearStoredSession(){
   }catch(_){} });
 }
 async function logout(){
+  closePrivateChat();
   // Закрываем все Realtime каналы перед выходом
   if(_commentsChannel){try{sb.removeChannel(_commentsChannel);}catch(_){} _commentsChannel=null;}
   if(_forumChannel){try{sb.removeChannel(_forumChannel);}catch(_){} _forumChannel=null;}
@@ -518,6 +519,7 @@ async function logout(){
 // Слушаем изменения сессии
 sb.auth.onAuthStateChange((event, session) => {
   _liveAccessToken=session||null;
+  setTimeout(()=>dmAuthChanged(session?.user?.id||''),0);
   // ВАЖНО: никаких await к Supabase прямо в колбэке — иначе вход/выход зависают навсегда
   setTimeout(()=>{ handleAuthChange(event, session).catch(e=>console.error('auth handler:',e)); }, 0);
 });
@@ -3354,4 +3356,248 @@ async function reviewTranslatorDraft(d){
  for(const [label,status] of [['Отметить принятым','accepted'],['Вернуть на доработку','returned']])el.append(extButton(label,async()=>{try{await extRpc('admin_review_translator_draft',{p_id:d.id,p_status:status,p_feedback:feedback.value});el.replaceChildren();await renderTranslatorAdmin();}catch(e){_alert(e.message);}}));}
  }catch(e){el.replaceChildren(extText('p',e.message));}
 }
+
+/* Private messaging. No message bodies or guest credentials in the catalog cache. */
+const dmState={epoch:0,account:'',thread:null,rows:[],messages:new Map(),listSeq:0,readSeq:0,contactsSeq:0,busy:false,listBusy:false,readBusy:false,older:false,offset:0,admin:false,translator:false,retry:null,guest:null,badgeBusy:false};
+const dmEl=id=>document.getElementById(id);
+function dmNode(tag,text,cls){const node=document.createElement(tag);if(cls)node.className=cls;if(text!=null)node.textContent=String(text);return node;}
+function dmButton(text,fn,cls='btn-plain'){const b=dmNode('button',text,cls);b.type='button';b.onclick=fn;return b;}
+function dmVisible(){return !!dmEl('dm-modal')?.classList.contains('active');}
+function dmIdentity(){return _liveAccessToken?.user?.id||'';}
+function dmRandomHex(){return Array.from(crypto.getRandomValues(new Uint8Array(32)),b=>b.toString(16).padStart(2,'0')).join('');}
+function dmUuid(){
+ if(typeof crypto.randomUUID==='function')return crypto.randomUUID();
+ const b=crypto.getRandomValues(new Uint8Array(16));b[6]=(b[6]&15)|64;b[8]=(b[8]&63)|128;
+ const h=Array.from(b,x=>x.toString(16).padStart(2,'0')).join('');return h.slice(0,8)+'-'+h.slice(8,12)+'-'+h.slice(12,16)+'-'+h.slice(16,20)+'-'+h.slice(20);
+}
+function dmGuestKey(create=false){
+ if(dmState.guest)return dmState.guest;
+ for(const n of ['localStorage','sessionStorage'])try{const v=window[n].getItem('private-chat-guest-v1');if(/^[0-9a-f]{64}$/.test(v||'')){dmState.guest=v;return v;}}catch(_){}
+ if(!create)return null;
+ const v=dmRandomHex();let saved=false;
+ for(const n of ['localStorage','sessionStorage'])try{window[n].setItem('private-chat-guest-v1',v);if(window[n].getItem('private-chat-guest-v1')===v)saved=true;}catch(_){}
+ dmState.guest=v;
+ if(!saved)dmNotice('Браузер запрещает хранение ключа. После перезагрузки гостевой диалог будет недоступен.');
+ return v;
+}
+function dmNotice(text=''){
+ const e=dmEl('dm-notice');if(!e)return;
+ e.textContent=text||(!dmIdentity()?'Вы пишете как гость. Ответ будет доступен в этом браузере, пока сохранён ключ переписки. На общем устройстве лучше войти в аккаунт или завершить гостевой сеанс.':'');
+}
+function dmError(e){
+ const s=String(e?.message||e||'');
+ if(s.includes('dm_forbidden'))return 'Нет доступа к диалогу. Если вы администратор, подтвердите двухфакторный вход.';
+ if(s.includes('dm_rate_limited'))return 'Слишком много сообщений или новых диалогов. Попробуйте позже.';
+ if(s.includes('dm_closed'))return 'Обращение закрыто администрацией.';
+ if(s.includes('dm_invalid_message'))return 'Введите сообщение от 1 до 6000 символов.';
+ return 'Не удалось выполнить запрос. Проверьте подключение и повторите попытку.';
+}
+function dmValid(epoch,account){return dmVisible()&&epoch===dmState.epoch&&account===dmIdentity();}
+async function dmRpc(action,args={},createGuest=false){
+ const account=dmIdentity(),guest=account?null:dmGuestKey(createGuest);
+ if(!account&&!guest)throw new Error('dm_guest_key_required');
+ const request=sb.rpc('private_chat',{p_action:action,p_guest:guest,...args});
+ const ctrl=typeof AbortController==='function'?new AbortController():null;
+ let timer;
+ try{
+  const result=await Promise.race([ctrl&&typeof request.abortSignal==='function'?request.abortSignal(ctrl.signal):request,new Promise((_,reject)=>{timer=setTimeout(()=>{ctrl?.abort();reject(new Error('timeout'));},12000);})]);
+  if(account!==dmIdentity())throw new Error('dm_forbidden');
+  if(result.error)throw new Error(result.error.message||'request failed');
+  return result.data;
+ }finally{clearTimeout(timer);}
+}
+function dmSetBadge(n){
+ const count=Math.max(0,Number(n)||0);
+ document.querySelectorAll('[data-dm-count]').forEach(x=>{x.hidden=!count;x.textContent=count>99?'99+':String(count);x.setAttribute('aria-label',count+' непрочитанных сообщений');});
+}
+async function dmUpdateBadge(){
+ if(document.hidden||dmState.badgeBusy||(!dmIdentity()&&!dmGuestKey()))return;
+ const identity=dmIdentity(),key=dmState.guest;dmState.badgeBusy=true;
+ try{const d=await dmRpc('unread');if(identity===dmIdentity()&&(identity||key===dmState.guest))dmSetBadge(d?.unread);}
+ catch(_){if(identity===dmIdentity())dmSetBadge(0);}finally{dmState.badgeBusy=false;}
+}
+function dmAuthChanged(account){
+ if(dmState.account!==account){closePrivateChat();dmState.account=account;dmSetBadge(0);}
+ dmUpdateBadge();
+}
+function dmResetConversation(){
+ dmState.thread=null;dmState.messages.clear();dmState.retry=null;dmState.older=false;++dmState.readSeq;++dmState.contactsSeq;
+ dmState.readBusy=false;
+ dmEl('dm-body').value='';dmEl('dm-messages').replaceChildren();dmEl('dm-contacts').replaceChildren();
+ dmEl('dm-chat-title').textContent='';dmEl('dm-chat-subtitle').textContent='';dmEl('dm-chat-panel').hidden=true;dmEl('dm-contact-panel').hidden=true;dmEl('dm-empty').hidden=false;dmEl('dm-layout').dataset.view='list';
+ dmEl('dm-more-messages').hidden=true;dmEl('dm-compose').hidden=false;dmEl('dm-closed-note').hidden=true;
+ dmEl('dm-close-thread').hidden=true;
+}
+function closePrivateChat(){
+ const modal=dmEl('dm-modal');if(!modal)return;
+ modal.classList.remove('active');++dmState.epoch;++dmState.listSeq;dmState.busy=false;dmState.listBusy=false;dmState.rows=[];dmState.admin=false;dmState.translator=false;
+ dmResetConversation();dmEl('dm-list').replaceChildren();dmEl('dm-notice').textContent='';dmEl('dm-contact-search').value='';
+ dmEl('dm-support').hidden=true;dmEl('dm-contacts-btn').hidden=true;dmEl('dm-more-threads').hidden=true;dmEl('dm-forget').hidden=true;
+ dmEl('dm-send').disabled=false;
+}
+async function openPrivateChat(){
+ if(dmVisible())return;
+ closePrivateChat();closeBurger();dmState.account=dmIdentity();
+ const modal=dmEl('dm-modal');modal.classList.add('active');dmNotice();
+ try{if(!dmState.account)dmGuestKey(true);}
+ catch(_){dmNotice('Браузер не поддерживает безопасный гостевой ключ. Войдите в аккаунт.');return;}
+ dmEl('dm-forget').hidden=!!dmState.account;dmEl('dm-list').replaceChildren(dmNode('p','Загрузка диалогов…'));
+ await dmLoadList(true);
+}
+function dmRenderList(){
+ const list=dmEl('dm-list');list.replaceChildren();
+ for(const [kind,label] of [['support',dmState.admin?'Обращения читателей и гостей':'Поддержка'],['team','Команда переводчиков']]){
+  const rows=dmState.rows.filter(x=>x.kind===kind);
+  if(!rows.length)continue;
+  list.append(dmNode('h4',label));
+  for(const r of rows){
+   const b=dmButton('',()=>dmOpenThread(r),'dm-thread'+(dmState.thread?.id===r.id?' active':''));
+   const top=dmNode('span',null,'dm-thread-title');top.append(dmNode('strong',r.title||'Диалог'));
+   if(Number(r.unread)>0)top.append(dmNode('span',r.unread,'dm-count'));
+   b.append(top,dmNode('span',r.closed?'Закрыто · '+(r.last_body||''):r.last_body||'Нет сообщений','dm-thread-preview'));
+   list.append(b);
+  }
+ }
+ if(!dmState.rows.length)list.append(dmNode('p','Диалогов пока нет.'));
+}
+async function dmLoadList(reset=true,more=false){
+ if(!dmVisible()||dmState.listBusy)return;
+ const epoch=dmState.epoch,account=dmIdentity(),seq=++dmState.listSeq;
+ dmState.listBusy=true;
+ try{
+  const d=await dmRpc('list',{p_offset:more?dmState.offset:0});
+  if(!dmValid(epoch,account)||seq!==dmState.listSeq)return;
+  dmState.admin=!!d.admin;dmState.translator=!!d.translator;
+  const rows=Array.isArray(d.threads)?d.threads:[];
+  if(more){const map=new Map(dmState.rows.map(x=>[x.id,x]));rows.forEach(x=>map.set(x.id,x));dmState.rows=[...map.values()];dmState.offset+=rows.length;}
+  else{dmState.rows=rows;dmState.offset=rows.length;}
+  dmEl('dm-support').hidden=dmState.admin||dmState.rows.some(x=>x.kind==='support');
+  dmEl('dm-contacts-btn').hidden=!(dmState.admin||dmState.translator);
+  dmEl('dm-more-threads').hidden=rows.length<50;
+  if(dmState.thread){const fresh=dmState.rows.find(x=>x.id===dmState.thread.id);if(fresh)dmState.thread=fresh;}
+  dmRenderList();dmUpdateBadge();
+ }catch(e){if(dmValid(epoch,account)&&seq===dmState.listSeq){dmNotice(dmError(e));if(!dmState.rows.length)dmEl('dm-list').replaceChildren(dmNode('p','Не удалось загрузить диалоги. Нажмите «Обновить».'));}}
+ finally{if(seq===dmState.listSeq)dmState.listBusy=false;}
+}
+function dmBack(){
+ dmResetConversation();dmRenderList();dmNotice();dmLoadList(true);
+}
+async function dmStart(kind,peer=null){
+ if(!dmVisible()||dmState.busy)return;
+ const epoch=dmState.epoch,account=dmIdentity();dmState.busy=true;
+ dmEl('dm-support').disabled=true;dmEl('dm-contacts-btn').disabled=true;
+ try{
+  const r=await dmRpc('start',{p_kind:kind,p_peer:peer},true);
+  if(!dmValid(epoch,account))return;
+  await dmLoadList(true);
+  if(!dmValid(epoch,account))return;
+  const found=dmState.rows.find(x=>x.id===r.id);
+  if(found)await dmOpenThread(found);
+  else await dmOpenThread({id:r.id,kind,title:kind==='support'&&!dmState.admin?'Администрация':'Диалог',closed:false});
+ }catch(e){if(dmValid(epoch,account))dmNotice(dmError(e));}
+ finally{if(dmValid(epoch,account)){dmState.busy=false;dmEl('dm-support').disabled=false;dmEl('dm-contacts-btn').disabled=false;}}
+}
+async function dmOpenThread(row){
+ if(!dmVisible())return;
+ dmResetConversation();dmState.thread=row;dmEl('dm-empty').hidden=true;dmEl('dm-chat-panel').hidden=false;dmEl('dm-layout').dataset.view='chat';
+ dmEl('dm-chat-title').textContent=row.title||'Диалог';
+ dmEl('dm-chat-subtitle').textContent=row.kind==='team'?'Закрытая рабочая переписка':'Обращение к администрации';
+ dmEl('dm-close-thread').hidden=!(dmState.admin&&row.kind==='support');
+ dmEl('dm-messages').append(dmNode('p','Загрузка сообщений…','dm-empty'));
+ dmRenderList();dmNotice();await dmRead(false,true);
+}
+function dmShowContacts(){
+ if(!(dmState.admin||dmState.translator)||!dmVisible())return;
+ dmResetConversation();dmEl('dm-empty').hidden=true;dmEl('dm-contact-panel').hidden=false;dmEl('dm-layout').dataset.view='chat';
+ dmEl('dm-contact-search').value='';dmLoadContacts();
+}
+async function dmLoadContacts(){
+ const epoch=dmState.epoch,account=dmIdentity(),seq=++dmState.contactsSeq,box=dmEl('dm-contacts');
+ box.replaceChildren(dmNode('p','Загрузка…'));
+ try{
+  const rows=await dmRpc('contacts',{p_search:dmEl('dm-contact-search').value.trim()});
+  if(!dmValid(epoch,account)||seq!==dmState.contactsSeq||dmEl('dm-contact-panel').hidden)return;
+  box.replaceChildren();
+  for(const r of rows||[]){
+   const row=dmNode('div',null,'dm-contact');
+   const label={admin:'Администратор',translator:'Переводчик',reader:'Читатель'}[r.role]||'Участник';
+   row.append(dmNode('span',(r.nickname||'Без ника')+' · '+label));
+   const actions=dmNode('div',null,'analytics-actions');
+   if(dmState.admin&&r.role!=='admin')actions.append(dmButton('Обращение',()=>dmStart('support',r.id)));
+   if(r.role==='admin'||(dmState.admin&&r.role==='translator'))actions.append(dmButton('Рабочий диалог',()=>dmStart('team',r.id)));
+   row.append(actions);box.append(row);
+  }
+  if(!rows?.length)box.append(dmNode('p','Ничего не найдено.'));
+ }catch(e){if(dmValid(epoch,account)&&seq===dmState.contactsSeq)box.replaceChildren(dmNode('p',dmError(e)));}
+}
+function dmRenderMessages(older,forceBottom){
+ const box=dmEl('dm-messages'),before=box.scrollHeight,top=box.scrollTop,nearBottom=before-top-box.clientHeight<70;
+ const rows=[...dmState.messages.values()].sort((a,b)=>Number(a.id)-Number(b.id));
+ const frag=document.createDocumentFragment();
+ for(const m of rows){
+  const node=dmNode('article',null,'dm-bubble'+(m.mine?' mine':''));
+  const name=m.mine?'Вы':(m.sender_name||'Собеседник')+(m.sender_admin?' · Администрация':'');
+  node.append(dmNode('small',name+' · '+fmtDateTime(m.created_at)),dmNode('p',m.body));frag.append(node);
+ }
+ if(!rows.length)frag.append(dmNode('p','Здесь пока нет сообщений. Напишите первым.','dm-empty'));
+ box.replaceChildren(frag);
+ if(older)box.scrollTop=top+box.scrollHeight-before;else if(forceBottom||nearBottom)box.scrollTop=box.scrollHeight;else box.scrollTop=top;
+}
+async function dmRead(older=false,forceBottom=false){
+ if(!dmState.thread||!dmVisible()||dmState.readBusy||document.hidden)return;
+ const epoch=dmState.epoch,account=dmIdentity(),tid=dmState.thread.id,seq=++dmState.readSeq;
+ const before=older?Math.min(...[...dmState.messages.keys()].map(Number)):null;
+ if(older&&!Number.isFinite(before))return;
+ dmState.readBusy=true;
+ try{
+  const d=await dmRpc('read',{p_thread:tid,p_before:before});
+  if(!dmValid(epoch,account)||seq!==dmState.readSeq||dmState.thread?.id!==tid)return;
+  const rows=Array.isArray(d.messages)?d.messages:[];
+  let changed=forceBottom||older;
+  for(const r of rows){const key=String(r.id);if(!dmState.messages.has(key)){changed=true;dmState.messages.set(key,r);}}
+  if(older||!dmState.older){dmEl('dm-more-messages').hidden=rows.length<50;dmState.older=older;}
+  dmState.thread.closed=!!d.closed;
+  dmEl('dm-compose').hidden=!!d.closed;dmEl('dm-closed-note').hidden=!d.closed;
+  dmEl('dm-close-thread').textContent=d.closed?'Открыть обращение':'Закрыть обращение';
+  if(changed)dmRenderMessages(older,forceBottom);
+  if(!older){const r=dmState.rows.find(x=>x.id===tid);if(r&&r.unread){r.unread=0;dmRenderList();}}
+  dmUpdateBadge();
+ }catch(e){if(dmValid(epoch,account)&&seq===dmState.readSeq){dmNotice(dmError(e));if(String(e.message).includes('dm_forbidden')){dmResetConversation();dmRenderList();}else if(!dmState.messages.size){dmEl('dm-messages').replaceChildren(dmButton('Повторить загрузку',()=>dmRead(false,true)));}}}
+ finally{if(seq===dmState.readSeq)dmState.readBusy=false;}
+}
+async function dmSend(){
+ if(!dmVisible()||!dmState.thread||dmState.busy||dmState.thread.closed)return;
+ const body=dmEl('dm-body').value.trim();if(!body||body.length>6000){dmNotice('Введите сообщение от 1 до 6000 символов.');return;}
+ const epoch=dmState.epoch,account=dmIdentity(),tid=dmState.thread.id;
+ const retry=dmState.retry&&dmState.retry.tid===tid&&dmState.retry.body===body?dmState.retry:{tid,body,id:dmUuid()};
+ dmState.retry=retry;dmState.busy=true;dmEl('dm-send').disabled=true;
+ try{
+  await dmRpc('send',{p_thread:tid,p_body:body,p_client:retry.id});
+  if(!dmValid(epoch,account)||dmState.thread?.id!==tid)return;
+  if(dmEl('dm-body').value.trim()===body)dmEl('dm-body').value='';
+  dmState.retry=null;dmNotice();
+  // Cancel an older read result so the newly sent message is always refreshed.
+  ++dmState.readSeq;dmState.readBusy=false;
+  await dmRead(false,true);await dmLoadList(true);
+ }catch(e){if(dmValid(epoch,account)&&dmState.thread?.id===tid)dmNotice(dmError(e));}
+ finally{if(dmValid(epoch,account)){dmState.busy=false;dmEl('dm-send').disabled=false;}}
+}
+async function dmToggleThread(){
+ const row=dmState.thread;if(!row||!dmState.admin||row.kind!=='support'||dmState.busy)return;
+ const epoch=dmState.epoch,account=dmIdentity();dmState.busy=true;
+ try{await dmRpc(row.closed?'reopen':'close',{p_thread:row.id});if(dmValid(epoch,account)&&dmState.thread?.id===row.id){++dmState.readSeq;dmState.readBusy=false;await dmRead(false,true);await dmLoadList(true);}}
+ catch(e){if(dmValid(epoch,account))dmNotice(dmError(e));}
+ finally{if(dmValid(epoch,account))dmState.busy=false;}
+}
+function dmForgetGuest(){
+ if(dmIdentity()||!confirm('Завершить гостевой сеанс? Ключ будет удалён из браузера, доступ к этой переписке будет потерян. Сообщения на сервере не удаляются.'))return;
+ closePrivateChat();for(const n of ['localStorage','sessionStorage'])try{window[n].removeItem('private-chat-guest-v1');}catch(_){}
+ dmState.guest=null;dmSetBadge(0);
+}
+document.addEventListener('keydown',e=>{if(e.key==='Escape'&&dmVisible()){e.stopPropagation();closePrivateChat();}});
+onSiteDomReady(()=>{
+ dmState.account=dmIdentity();dmUpdateBadge();
+ setInterval(()=>{if(document.hidden)return;if(dmVisible()){if(!dmState.busy){dmLoadList(true);if(dmState.thread)dmRead();}}else dmUpdateBadge();},15000);
+ document.addEventListener('visibilitychange',()=>{if(!document.hidden){if(dmVisible()){dmLoadList(true);if(dmState.thread)dmRead();}else dmUpdateBadge();}});
+});
 window.__siteAppReady=true;

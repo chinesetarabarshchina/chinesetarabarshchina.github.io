@@ -624,6 +624,7 @@ function renderProfile(){
   const big=document.getElementById('profile-avatar-big');
   big.innerHTML=safeImg(currentUser.avatar)?'<img src="'+safeImg(currentUser.avatar)+'">':esc((currentUser.nickname||currentUser.email||'?')[0].toUpperCase());
   renderAdminMfa();
+  renderTranslatorWorkspace();
 }
 let _adminMfaFactor=null;
 function resetAdminMfaSetup(){
@@ -844,6 +845,7 @@ function closeBurger(){
 // ═══ BOOK MODAL ═══════════════════════════════
 function openBookModal(id){
   const b=getData('books',[]).find(x=>String(x.id)===String(id)); if(!b)return;
+  recordCatalogStage(id,'card');
   const saved=isSavedBook(id);
   const isAdmin=currentUser&&currentUser.role==='admin';
   const prog=bookProgress(id);
@@ -987,6 +989,7 @@ async function checkPaymentReturn(){
   _alert('Платёж ещё обрабатывается. Доступ откроется автоматически — обновите страницу через пару минут.');
 }
 function requireBookAccess(bookId, action){
+  recordCatalogStage(bookId,'checkout');
   _pendingAccessAction={bookId,action};
   const msgEl=document.getElementById('access-msg'); if(msgEl)msgEl.innerHTML='';
   const inp=document.getElementById('access-code-input'); if(inp)inp.value='';
@@ -1382,6 +1385,8 @@ async function _openChapterInner(bookId,chapIdx){
     return;
   }
   markRead(bookId,chapIdx,ch.id);
+  recordCatalogStage(bookId,'read');
+  trackPreviewBoundary(bookId,chapIdx);
   const fullText = chFull.text;
   const imgHtml = safeImg(chFull.img) ? '<img src="'+safeImg(chFull.img)+'" class="chapter-img" alt="">' : '';
   const paras=(fullText||'').split('\n\n').map(p=>p.trim()).filter(Boolean);
@@ -1496,7 +1501,8 @@ function updateReadProgress(){
   bar.style.display='block'; bar.style.width=pct+'%';
 }
 function showPageRaw(name){
-  if(name!=='profile') resetAdminMfaSetup();
+  if(name!=='profile'){resetAdminMfaSetup();const w=document.getElementById('translator-workspace');if(w){w.hidden=true;w.replaceChildren();}}
+  if(name!=='admin')clearExtendedAdmin();
   if(name!=='chapter'){ const t=document.getElementById('typo-btn'); if(t)t.style.display='none'; }
   setTimeout(updateReadProgress,0);
   // Уходим со страницы главы — закрываем канал комментариев
@@ -1586,9 +1592,11 @@ function renderNav(){
 
 // ═══ WORKS GRID ═══════════════════════════════
 function renderWorksGrid(){
-  const books=getData('books',[]);
+  const allBooks=getData('books',[]);
+  const books=filterCatalog(allBooks);
   const isAdmin=currentUser&&currentUser.role==='admin';
   const grid=document.getElementById('works-grid'); if(!grid)return;
+  if(!books.length&&allBooks.length){grid.innerHTML='<p style="color:var(--muted)">По выбранным фильтрам ничего не найдено.</p>';return;}
   if(!books.length){
     grid.innerHTML=Array(4).fill('<div class="work-card skel"><div class="skel-line" style="width:30%;height:14px"></div><div class="skel-line" style="width:45%"></div><div class="skel-line" style="width:85%;height:20px"></div><div class="skel-line" style="width:55%"></div></div>').join('');
     return;
@@ -1969,13 +1977,17 @@ async function initAdminPage(){
   renderAdminBlogList(); renderAdminComments(); renderAdminUsers(); loadAdminTexts(); renderAdminTypos();
 }
 function switchAdminTab(tab){
-  ['chapters','books','blog','texts','comments','users','typos','leak'].forEach((t,i)=>{
+  ['chapters','books','blog','texts','comments','users','typos','leak','revisions','sales','promos','translators'].forEach((t,i)=>{
     document.querySelectorAll('.admin-tab')[i].classList.toggle('active',t===tab);
   });
   document.querySelectorAll('.admin-pane').forEach(p=>p.classList.remove('active'));
   const pane=document.getElementById('admin-pane-'+tab); if(pane)pane.classList.add('active');
   if(tab==='users')renderAdminUsers();
   if(tab==='typos')renderAdminTypos();
+  if(tab==='revisions')renderRevisionHistory(true);
+  if(tab==='sales')renderSalesOverview();
+  if(tab==='promos')renderPromos();
+  if(tab==='translators')renderTranslatorAdmin();
 }
 
 // — Главы
@@ -3086,4 +3098,149 @@ function subscribeChapterNotifs(){
   // Уведомления обновляются при открытии колокольчика через loadNotifs()
 }
 
+
+/* Catalog filters, editorial archive, and first-party analytics. */
+function filterCatalog(books){
+  const g=document.getElementById('catalog-genre'),t=document.getElementById('catalog-translator'),s=document.getElementById('catalog-access'),q=document.getElementById('catalog-query');
+  if(!g||!t||!s||!q)return books;
+  const genres=b=>String(b.genre||'').split(/[,;·]/).map(x=>x.trim()).filter(Boolean);
+  function options(el,values,label){
+    const old=el.value;el.replaceChildren(new Option(label,''));
+    [...new Set(values)].filter(Boolean).sort((a,b)=>a.localeCompare(b,'ru')).forEach(v=>el.add(new Option(v,v)));
+    if([...el.options].some(o=>o.value===old))el.value=old;
+  }
+  options(g,books.flatMap(genres),'Все жанры');
+  options(t,books.map(b=>String(b.translator||'').trim()),'Все переводчики');
+  const query=q.value.trim().toLocaleLowerCase('ru');
+  return books.filter(b=>(!g.value||genres(b).includes(g.value))&&(!t.value||String(b.translator||'').trim()===t.value)&&(!s.value||(s.value==='free'?!b.access_enabled:s.value==='preview'?b.access_enabled&&Number(b.free_chapters)>0:b.access_enabled))&&(!query||[b.title,b.author,b.translator,b.genre,b.tags].join(' ').toLocaleLowerCase('ru').includes(query)));
+}
+function resetCatalogFilters(){for(const id of ['catalog-query','catalog-genre','catalog-translator','catalog-access']){const el=document.getElementById(id);if(el)el.value='';}renderWorksGrid();}
+let _catalogSession=null,_catalogDay='',_catalogEvents=new Set();
+function recordCatalogStage(book,stage){
+  if(currentUser?.role==='admin')return;
+  try{
+    const day=new Date().toISOString().slice(0,10);
+    if(_catalogDay!==day){_catalogDay=day;_catalogSession=null;_catalogEvents.clear();}
+    if(!_catalogSession){
+      try{const stored=JSON.parse(sessionStorage.getItem('catalog-session')||'null');if(stored?.day===day)_catalogSession=stored.id;}catch(_){}
+      if(!_catalogSession){_catalogSession=crypto.randomUUID();try{sessionStorage.setItem('catalog-session',JSON.stringify({day,id:_catalogSession}));}catch(_){}}
+    }
+    const key=book+':'+stage;if(_catalogEvents.has(key))return;_catalogEvents.add(key);
+    sb.rpc('record_catalog_event',{p_book:Number(book),p_session:_catalogSession,p_stage:stage}).then(r=>{if(r.error)_catalogEvents.delete(key);}).catch(()=>_catalogEvents.delete(key));
+  }catch(_){}
+}
+function trackPreviewBoundary(book,idx){
+  if(isFreePreviewChapter(book,idx)&&firstLockedChapter(book)===idx+1)recordCatalogStage(book,'preview_end');
+}
+const extEl=id=>document.getElementById(id);
+function extButton(label,handler){const b=document.createElement('button');b.type='button';b.className='btn-plain';b.textContent=label;b.onclick=handler;return b;}
+function extText(tag,value){const e=document.createElement(tag);e.textContent=String(value??'');return e;}
+function extRow(parent,parts){const e=document.createElement('div');e.className='ch-row';e.style.flexWrap='wrap';for(const part of parts)e.append(typeof part==='string'?extText('span',part):part);parent.append(e);return e;}
+function extFillBooks(el,allLabel,books=getData('books',[])){const value=el.value;el.replaceChildren(new Option(allLabel,''));books.forEach(b=>el.add(new Option(b.title,b.id)));if([...el.options].some(o=>o.value===value))el.value=value;}
+async function extRpc(name,args={}){const {data,error}=await sb.rpc(name,args);if(error)throw new Error(error.message);return data;}
+function clearExtendedAdmin(){for(const id of ['revision-list','revision-detail','sales-results','promo-list','translator-admin-results','translator-admin-draft']){const e=extEl(id);if(e)e.replaceChildren();}}
+let _revisionCursor=null,_revisionRequest=0;
+async function renderRevisionHistory(reset=false){
+ const el=extEl('revision-list'),sel=extEl('revision-book');if(!el||!sel)return;
+ extFillBooks(sel,'Все произведения');
+ if(reset){_revisionCursor=null;el.replaceChildren();extEl('revision-detail').replaceChildren();}
+ const generation=++_revisionRequest;
+ try{
+  const rows=await extRpc('admin_revision_list',{p_book:sel.value?Number(sel.value):null,p_before:_revisionCursor});
+  if(generation!==_revisionRequest||!extEl('page-admin').classList.contains('active'))return;
+  if(!rows.length&&reset)el.append(extText('p','История пока пуста.'));
+  for(const r of rows){
+   const desc=(r.entity==='chapters'?'Глава: ':'Произведение: ')+(r.title||r.entity_id)+' · '+new Date(r.changed_at).toLocaleString('ru-RU')+' · '+(r.operation==='DELETE'?'Удаление':'Изменение');
+   extRow(el,[desc,extButton('Посмотреть',()=>viewRevision(r))]);
+  }
+  _revisionCursor=rows.length?rows[rows.length-1].revision_id:null;
+  extEl('revision-more').hidden=rows.length<50;
+ }catch(e){el.append(extText('p','Ошибка: '+e.message));}
+}
+async function viewRevision(r){
+ const el=extEl('revision-detail');el.replaceChildren(extText('p','Загрузка…'));
+ try{
+ const d=await extRpc('admin_revision_detail',{p_revision:r.revision_id});
+ if(!extEl('page-admin').classList.contains('active'))return;
+ el.replaceChildren(extText('h3',d?.title||'Версия'));
+ const area=extText('textarea',r.entity==='chapters'?(d.text||''):JSON.stringify(d,null,2));area.readOnly=true;area.style.cssText='width:100%;min-height:180px';el.append(area);
+ if(r.entity==='chapters')el.append(extButton('Восстановить эту версию',async()=>{
+   if(!window.confirm('Восстановить главу? Текущая версия будет сохранена в истории.'))return;
+   try{await extRpc('admin_restore_chapter',{p_revision:r.revision_id});await loadSiteData();await renderRevisionHistory(true);_alert('Глава восстановлена.');}catch(e){_alert(e.message);}
+ }));
+ }catch(e){el.replaceChildren(extText('p',e.message));}
+}
+let _salesRequest=0;
+async function renderSalesOverview(){
+ const el=extEl('sales-results');if(!el)return;const gen=++_salesRequest;el.replaceChildren(extText('p','Загрузка…'));
+ try{
+ const d=await extRpc('admin_sales_overview',{p_days:Number(extEl('sales-days').value)});
+ if(gen!==_salesRequest||!extEl('page-admin').classList.contains('active'))return;
+ const rows=d.books||[],sum=k=>rows.reduce((n,b)=>n+Number(b[k]||0),0),money=n=>Number(n).toLocaleString('ru-RU',{maximumFractionDigits:2})+' ₽';
+ el.replaceChildren(extText('h3','Подтверждённые платежи: '+money(sum('confirmed_amount'))),extText('p','Покупки: '+sum('confirmed')+' · Ожидают: '+sum('pending')+' · Прочие статусы: '+sum('other')));
+ const stats=document.createElement('div');stats.className='works-grid';
+ for(const [label,k] of [['Открытия карточек','card'],['Начали читать','read'],['Открыли границу отрывка','preview_end'],['Открыли окно оплаты','checkout']]){
+ const card=document.createElement('div');card.className='work-card';card.append(extText('small',label),extText('h3',sum(k)));stats.append(card);}
+ el.append(stats,extText('p','События: отдельные сессии по книге и дню, не уникальные люди и не строгая последовательная когорта. Платежи — записи Platega в текущем статусе CONFIRMED, до комиссий. История событий начинается после установки.'));
+ const table=document.createElement('div');
+ for(const b of rows)extRow(table,[b.title,'Карточки: '+b.card+' · Чтение: '+b.read+' · Граница: '+b.preview_end+' · Оплата: '+b.checkout,'Покупки: '+b.confirmed+' · '+money(b.confirmed_amount)]);
+ el.append(table);
+ }catch(e){el.replaceChildren(extText('p',e.message));}
+}
+async function renderPromos(){
+ const el=extEl('promo-list');if(!el)return;extFillBooks(extEl('promo-book'),'Все произведения');
+ try{const rows=await extRpc('admin_list_promos');if(!extEl('page-admin').classList.contains('active'))return;el.replaceChildren();
+ for(const r of rows){const book=getData('books',[]).find(b=>String(b.id)===String(r.book_id));
+ extRow(el,[r.code+' · −'+r.percent+'% · '+(book?.title||'Все произведения')+' · '+(r.enabled?'Включён':'Выключен')+' · Покупок: '+r.confirmed_sales,extButton(r.enabled?'Выключить':'Включить',async()=>{try{await extRpc('admin_save_promo',{p_code:r.code,p_percent:r.percent,p_book:r.book_id,p_expires:r.expires_at,p_enabled:!r.enabled});await renderPromos();}catch(e){_alert(e.message);}})]);}
+ if(!rows.length)el.append(extText('p','Промокодов пока нет.'));
+ }catch(e){el.replaceChildren(extText('p',e.message));}
+}
+async function savePromo(){
+ const code=extEl('promo-code').value.trim().toUpperCase(),percent=Number(extEl('promo-percent').value),book=extEl('promo-book').value,expires=extEl('promo-expires').value;
+ if(!/^[A-Z0-9_-]{3,32}$/.test(code)||!Number.isInteger(percent)||percent<1||percent>90){_alert('Код: 3–32 латинских символа, цифры, дефис или подчёркивание. Скидка: 1–90%.');return;}
+ try{if(!window.confirm('Сохранить промокод '+code+' со скидкой '+percent+'%?'))return;
+ await extRpc('admin_save_promo',{p_code:code,p_percent:percent,p_book:book?Number(book):null,p_expires:expires?new Date(expires).toISOString():null,p_enabled:true});
+ extEl('promo-code').value='';await renderPromos();}catch(e){_alert(e.message);}
+}
+async function renderTranslatorWorkspace(){
+ const el=extEl('translator-workspace');if(!el||!currentUser)return;
+ const uid=currentUser.uid;el.hidden=true;el.replaceChildren();
+ try{const d=await extRpc('my_translator_workspace');
+ if(currentUser?.uid!==uid||!extEl('page-profile').classList.contains('active')||(!d.books?.length&&!d.drafts?.length))return;
+ el.hidden=false;el.append(extText('h3','Кабинет переводчика'),extText('p','Здесь можно отправлять главы назначенных произведений на проверку. Публикация выполняется администратором.'));
+ if(d.books.length){const select=document.createElement('select');d.books.forEach(b=>select.add(new Option(b.title,b.id)));
+ const title=document.createElement('input');title.placeholder='Название главы';title.maxLength=200;
+ const body=document.createElement('textarea');body.placeholder='Текст главы';body.maxLength=200000;body.style.cssText='width:100%;min-height:200px';
+ for(const node of [select,title,body]){const wrap=document.createElement('div');wrap.className='form-group';wrap.append(node);el.append(wrap);}
+ const btn=extButton('Отправить на проверку',async()=>{btn.disabled=true;try{await extRpc('submit_translator_draft',{p_book:Number(select.value),p_title:title.value,p_body:body.value});await renderTranslatorWorkspace();_alert('Черновик отправлен.');}catch(e){_alert(e.message);}finally{btn.disabled=false;}});el.append(btn);}
+ for(const draft of d.drafts||[])extRow(el,[draft.title+' · '+({pending:'На проверке',accepted:'Принято',returned:'На доработку'}[draft.status]||draft.status)+(draft.feedback?' · '+draft.feedback:''),extButton('Открыть',async()=>{try{const data=await extRpc('translator_draft_detail',{p_id:draft.id});if(currentUser?.uid!==uid||!extEl('page-profile').classList.contains('active'))return;const area=extText('textarea',data.body);area.readOnly=true;area.style.cssText='width:100%;min-height:180px';el.append(area);}catch(e){_alert(e.message);}})]);
+ }catch(_){}
+}
+async function renderTranslatorAdmin(){
+ const el=extEl('translator-admin-results');if(!el)return;extFillBooks(extEl('assignment-book'),'Выберите произведение');
+ try{
+ const [d,users]=await Promise.all([extRpc('admin_translator_overview'),sb.from('users').select('id,nickname,email,banned').order('nickname')]);
+ if(!extEl('page-admin').classList.contains('active'))return;
+ if(users.error)throw users.error;
+ const select=extEl('assignment-user');select.replaceChildren(new Option('Выберите аккаунт',''));for(const u of users.data||[])if(!u.banned)select.add(new Option((u.nickname||'Читатель')+' · '+(u.email||''),u.id));
+ el.replaceChildren(extText('h3','Назначения'));
+ for(const a of d.assignments||[])extRow(el,[a.title+' · '+a.nickname,extButton('Снять назначение',async()=>{if(!window.confirm('Снять права переводчика на эту книгу?'))return;try{await extRpc('admin_assign_translator',{p_book:a.book_id,p_user:a.user_id,p_enabled:false});await renderTranslatorAdmin();}catch(e){_alert(e.message);}})]);
+ el.append(extText('h3','Черновики'));
+ for(const dft of d.drafts||[])extRow(el,[dft.book_title+' · '+dft.title+' · '+dft.nickname+' · '+({pending:'На проверке',accepted:'Принято',returned:'На доработку'}[dft.status]||dft.status),extButton('Открыть',()=>reviewTranslatorDraft(dft))]);
+ }catch(e){el.replaceChildren(extText('p',e.message));}
+}
+async function assignTranslator(){
+ const book=Number(extEl('assignment-book').value),user=extEl('assignment-user').value;if(!book||!user){_alert('Выберите книгу и аккаунт.');return;}
+ try{await extRpc('admin_assign_translator',{p_book:book,p_user:user,p_enabled:true});await renderTranslatorAdmin();}catch(e){_alert(e.message);}
+}
+async function reviewTranslatorDraft(d){
+ const el=extEl('translator-admin-draft');el.replaceChildren(extText('p','Загрузка…'));
+ try{const data=await extRpc('translator_draft_detail',{p_id:d.id});if(!extEl('page-admin').classList.contains('active'))return;
+ el.replaceChildren(extText('h3',data.title));
+ const area=extText('textarea',data.body);area.readOnly=true;area.style.cssText='width:100%;min-height:250px';el.append(area);
+ el.append(extButton('Перенести в форму публикации',()=>{if(!window.confirm('Заполнить форму новой главы этим черновиком? Публикация произойдёт только после сохранения.'))return;adminCancelEdit();switchAdminTab('chapters');populateAdminBookSelect(data.book_id);extEl('admin-chapter-title').value=data.title;extEl('admin-chapter-text').value=data.body;window.scrollTo(0,0);}));
+ if(data.status==='pending'){const feedback=document.createElement('textarea');feedback.placeholder='Комментарий переводчику';feedback.maxLength=2000;el.append(feedback);
+ for(const [label,status] of [['Отметить принятым','accepted'],['Вернуть на доработку','returned']])el.append(extButton(label,async()=>{try{await extRpc('admin_review_translator_draft',{p_id:d.id,p_status:status,p_feedback:feedback.value});el.replaceChildren();await renderTranslatorAdmin();}catch(e){_alert(e.message);}}));}
+ }catch(e){el.replaceChildren(extText('p',e.message));}
+}
 window.__siteAppReady=true;

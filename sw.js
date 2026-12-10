@@ -1,6 +1,6 @@
 // Cache only public static site assets; never cache database, auth or payment requests.
-const CACHE='tarabar-v7';
-const SHELL=['/index.html','/site-boot.js?v=20261211-6','/site-app.js?v=20261211-6','/vendor/supabase-2.49.4.js','/public-catalog.json'];
+const CACHE='tarabar-v8';
+const SHELL=['/index.html','/site-boot.js?v=20261211-7','/site-app.js?v=20261211-7','/vendor/supabase-2.49.4.js','/public-catalog.json'];
 const STATIC=new Set([...SHELL,'/vendor/mammoth-1.6.0.js','/icon-192.png','/icon-512-app.png','/favicon.png','/manifest.webmanifest']);
 self.addEventListener('install',e=>e.waitUntil(caches.open(CACHE).then(c=>c.addAll(SHELL)).then(()=>self.skipWaiting())));
 self.addEventListener('activate',e=>e.waitUntil(caches.keys().then(keys=>Promise.all(keys.filter(k=>k.startsWith('tarabar-')&&k!==CACHE).map(k=>caches.delete(k)))).then(()=>self.clients.claim())));

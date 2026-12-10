@@ -1398,6 +1398,29 @@
     h2 { font-size: 1.6rem; }
     .saved-grid { grid-template-columns: 1fr; }
   }
+/* Private conversations: separate from the public forum. */
+.dm-forum-note{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:14px 16px;margin:18px 0;border:1px solid var(--divider);border-radius:4px}
+.dm-forum-note p{font-size:.92rem;color:var(--muted);margin:5px 0 0}.dm-forum-note button{flex-shrink:0;margin:0}
+.dm-count{display:inline-flex;align-items:center;justify-content:center;min-width:20px;min-height:20px;padding:1px 5px;background:var(--red);color:var(--parchment);font-size:.75rem;line-height:1;border-radius:12px;letter-spacing:0;font-family:system-ui,sans-serif}
+#dm-modal .dm-shell{display:flex;flex-direction:column;max-width:900px;width:calc(100% - 24px);height:min(780px,87vh);height:min(780px,87dvh);max-height:92vh;padding:18px;box-sizing:border-box;overflow:hidden;text-align:left}
+.dm-top{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:8px}.dm-top h2{margin:0;font-size:1.55rem}.dm-close,.dm-link{font:inherit;color:var(--red);background:none;border:0;cursor:pointer;padding:7px;line-height:1.2}.dm-close{font-size:1.3rem;min-width:38px;min-height:38px}
+.dm-notice{font-size:.85rem;color:var(--muted);overflow-wrap:anywhere;line-height:1.35}.dm-notice:not(:empty){padding:6px 0}
+.dm-layout{display:grid;grid-template-columns:minmax(180px,260px) minmax(0,1fr);gap:14px;min-height:0;flex:1}
+.dm-sidebar{display:flex;flex-direction:column;min-height:0;border-right:1px solid var(--divider);padding-right:10px}
+.dm-tools{display:flex;flex-wrap:wrap;gap:6px;padding:4px 0 10px}.dm-tools .btn-plain,.dm-compose .btn-plain,#dm-contact-form .btn-plain,#dm-more-threads{font-size:.86rem;text-transform:none;letter-spacing:.02em;padding:8px 10px;margin:0}
+.dm-list{overflow:auto;min-height:0;flex:1}.dm-list h4{font-size:.83rem;color:var(--muted);margin:12px 0 5px}
+.dm-thread{display:block;width:100%;border:0;border-bottom:1px solid var(--divider);background:transparent;text-align:left;font:inherit;color:var(--ink);padding:10px 8px;cursor:pointer;min-width:0}.dm-thread.active{background:color-mix(in srgb,var(--red) 9%,transparent);border-left:2px solid var(--red)}
+.dm-thread-title{display:flex;align-items:center;justify-content:space-between;gap:6px;overflow-wrap:anywhere}.dm-thread-preview{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:.85rem;color:var(--muted)}
+.dm-conversation{display:flex;flex-direction:column;min-width:0;min-height:0;overflow:hidden}.dm-empty{padding:18px 8px;color:var(--muted)}.dm-back{display:none;align-self:flex-start}
+#dm-chat-panel{display:flex;flex-direction:column;min-height:0;flex:1}.dm-chat-head{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:8px 0;border-bottom:1px solid var(--divider);overflow-wrap:anywhere}.dm-chat-head small{display:block;color:var(--muted);font-size:.82rem}
+.dm-messages{flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;display:flex;flex-direction:column;gap:10px;padding:12px 2px}
+.dm-bubble{align-self:flex-start;max-width:90%;padding:9px 12px;border:1px solid var(--divider);border-radius:10px 10px 10px 3px;box-sizing:border-box;overflow-wrap:anywhere;color:var(--ink)}
+.dm-bubble.mine{align-self:flex-end;background:color-mix(in srgb,var(--red) 10%,var(--parchment));border-color:var(--red);border-radius:10px 10px 3px 10px}
+.dm-bubble small{display:block;color:var(--muted);font-size:.76rem;margin-bottom:3px}.dm-bubble p{margin:0;white-space:pre-wrap;line-height:1.45;font-size:1rem}
+.dm-compose{display:flex;align-items:flex-end;gap:8px;border-top:1px solid var(--divider);padding-top:10px}.dm-compose textarea,#dm-contact-search{font:inherit;background:var(--parchment);color:var(--ink);border:1px solid var(--divider);padding:9px;border-radius:3px;box-sizing:border-box;min-width:0}.dm-compose textarea{flex:1;resize:vertical;max-height:120px}.dm-compose button{flex-shrink:0}
+#dm-contact-panel{overflow:auto;min-height:0;flex:1}#dm-contact-form{display:flex;gap:6px;margin-bottom:10px}#dm-contact-search{flex:1;width:100%}.dm-contact{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;padding:9px 0;border-bottom:1px solid var(--divider);overflow-wrap:anywhere}.dm-contact .btn-plain{padding:6px 9px;margin:0;letter-spacing:0;font-size:.8rem;text-transform:none}
+.dm-privacy-note{font-size:.75rem;color:var(--muted);line-height:1.3;margin:10px 0 0}
+@media(max-width:650px){.dm-forum-note{flex-direction:column;align-items:stretch}.dm-forum-note button{width:100%}#dm-modal .dm-shell{width:calc(100% - 12px);height:89vh;height:89dvh;padding:12px}.dm-layout{display:flex;flex-direction:column;gap:0}.dm-sidebar{border:0;padding:0;flex:1}.dm-conversation{flex:1}.dm-layout[data-view="list"] .dm-conversation{display:none}.dm-layout[data-view="chat"] .dm-sidebar{display:none}.dm-back{display:block}.dm-bubble{max-width:94%}.dm-compose .btn-plain{padding:9px 7px}.dm-top h2{font-size:1.35rem}.dm-privacy-note{font-size:.7rem}}
 </style>
 </head>
 <body>
@@ -1449,6 +1472,7 @@
     <a onclick="showSection('saved');closeBurger()" id="nav-saved">Сохранённое</a>
     <a onclick="installApp();closeBurger()" class="install-link" style="display:none">📲 Приложение</a>
     <a onclick="showSection('forum');closeBurger()" id="nav-forum">Форум</a>
+    <a href="#messages" onclick="event.preventDefault();openPrivateChat()" id="nav-dm">Сообщения <span class="dm-count" data-dm-count hidden></span></a>
   </div>
   <div class="nav-right" id="nav-auth-area"></div>
 </nav>
@@ -1594,6 +1618,10 @@
         </div>
         <button class="btn-plain filled" id="forum-new-btn" onclick="openNewThreadModal()" style="display:none">+ Новая тема</button>
       </div>
+      <div class="dm-forum-note">
+        <div><strong>Личные сообщения</strong><p>Нужно связаться с администрацией? Напишите нам здесь, даже без регистрации. Переписка не публикуется на форуме. Для переводчиков и администраторов доступны отдельные рабочие диалоги.</p></div>
+        <button type="button" class="btn-plain" onclick="openPrivateChat()">Открыть сообщения <span class="dm-count" data-dm-count hidden></span></button>
+      </div>
       <div id="forum-threads-list"><p style="color:var(--muted)">Загрузка...</p></div>
     </div>
   </section>
@@ -1639,6 +1667,7 @@
       <a onclick="showSection('blog')">Блог</a>
       <a onclick="showSection('about')">О проекте</a>
       <a onclick="showSection('forum')">Форум</a>
+      <a href="#messages" onclick="event.preventDefault();openPrivateChat()">Личные сообщения</a>
       <a onclick="document.getElementById('privacy-modal').classList.add('active')">Политика конфиденциальности</a>
       <a onclick="document.getElementById('terms-modal').classList.add('active')">Пользовательское соглашение</a>
       <a href="#analytics-settings" onclick="event.preventDefault();openAnalyticsSettings()">Настройки статистики</a>
@@ -1706,6 +1735,7 @@
           <button class="btn-plain filled" onclick="saveProfile()">Сохранить</button>
           <button class="btn-plain" onclick="logout()">Выйти</button>
         </div>
+        <button class="btn-plain" type="button" style="margin-top:16px" onclick="openPrivateChat()">Личные сообщения <span class="dm-count" data-dm-count hidden></span></button>
         <div id="translator-workspace" hidden style="margin-top:24px;padding:16px;border:1px solid var(--divider)"></div>
         <div id="admin-mfa-panel" style="display:none;margin-top:24px;padding:16px;border:1px solid var(--divider)">
           <div class="section-tag">Безопасность администратора</div>
@@ -1734,6 +1764,7 @@
   <div class="section" style="max-width:1000px">
     <div class="section-tag">Только для администратора</div>
     <h2>Панель управления</h2>
+    <button class="btn-plain filled" type="button" style="margin-bottom:18px" onclick="openPrivateChat()">Личные сообщения <span class="dm-count" data-dm-count hidden></span></button>
 
     <div class="admin-tabs">
       <div class="admin-tab active" onclick="switchAdminTab('chapters')">Главы</div>
@@ -1958,6 +1989,44 @@
 </div>
 
 <!-- ══════════════ ACCESS CODE MODAL ══════════════ -->
+<div class="modal-overlay" id="dm-modal" onclick="if(event.target===this)closePrivateChat()">
+  <div class="modal-box dm-shell" role="dialog" aria-modal="true" aria-labelledby="dm-heading">
+    <div class="dm-top"><h2 id="dm-heading">Личные сообщения</h2><button class="dm-close" type="button" aria-label="Закрыть сообщения" onclick="closePrivateChat()">✕</button></div>
+    <div id="dm-notice" class="dm-notice" role="status"></div>
+    <div class="dm-layout" id="dm-layout" data-view="list">
+      <aside class="dm-sidebar">
+        <div class="dm-tools">
+          <button type="button" class="btn-plain" id="dm-support" hidden onclick="dmStart('support')">Написать администрации</button>
+          <button type="button" class="btn-plain" id="dm-contacts-btn" hidden onclick="dmShowContacts()">Новый диалог</button>
+          <button type="button" class="btn-plain" onclick="dmLoadList(true)">Обновить</button>
+        </div>
+        <div id="dm-list" class="dm-list" aria-label="Диалоги"></div>
+        <button type="button" class="btn-plain" id="dm-more-threads" hidden onclick="dmLoadList(false,true)">Ещё диалоги</button>
+        <button type="button" class="dm-link" id="dm-forget" hidden onclick="dmForgetGuest()">Завершить гостевой сеанс</button>
+      </aside>
+      <section class="dm-conversation">
+        <button class="dm-link dm-back" type="button" onclick="dmBack()">‹ Все диалоги</button>
+        <div id="dm-empty" class="dm-empty">Выберите диалог или начните новый.</div>
+        <div id="dm-contact-panel" hidden>
+          <h3>Новый диалог</h3>
+          <form id="dm-contact-form" onsubmit="event.preventDefault();dmLoadContacts()"><input id="dm-contact-search" maxlength="100" placeholder="Поиск по нику" aria-label="Ник собеседника"><button class="btn-plain" type="submit">Найти</button></form>
+          <div id="dm-contacts" class="dm-contacts"></div>
+        </div>
+        <div id="dm-chat-panel" hidden>
+          <div class="dm-chat-head"><div><strong id="dm-chat-title"></strong><small id="dm-chat-subtitle"></small></div><button class="dm-link" type="button" id="dm-close-thread" hidden onclick="dmToggleThread()">Закрыть обращение</button></div>
+          <button type="button" id="dm-more-messages" class="dm-link" hidden onclick="dmRead(true)">Загрузить предыдущие</button>
+          <div id="dm-messages" class="dm-messages" role="log" aria-live="polite"></div>
+          <form id="dm-compose" class="dm-compose" onsubmit="event.preventDefault();dmSend()">
+            <textarea id="dm-body" rows="2" maxlength="6000" placeholder="Написать сообщение…" aria-label="Текст сообщения"></textarea>
+            <button type="submit" class="btn-plain filled" id="dm-send">Отправить</button>
+          </form>
+          <div id="dm-closed-note" class="dm-notice" hidden>Обращение закрыто администрацией.</div>
+        </div>
+      </section>
+    </div>
+    <p class="dm-privacy-note">Не отправляйте пароли, платёжные данные и коды доступа. Обращения к поддержке могут читать администраторы сайта; рабочие диалоги доступны их участникам.</p>
+  </div>
+</div>
 <div class="modal-overlay" id="analytics-settings" onclick="if(event.target===this)this.classList.remove('active')">
   <div class="modal-box" role="dialog" aria-modal="true" aria-labelledby="analytics-settings-title" style="max-width:440px">
     <button class="modal-close" aria-label="Закрыть" onclick="document.getElementById('analytics-settings').classList.remove('active')">✕</button>
@@ -1980,7 +2049,8 @@
 <p>идентификаторы аккаунта (логин, ID, никнейм и т.п.);</p>
 <p>техническую информацию (IP-адрес, данные о браузере, устройстве и операционной системе);</p>
 <p>историю взаимодействий с Сервисом.</p>
-<p>2.3. По выбору Пользователя в каталоге может собираться статистика открытий произведений, чтения и переходов к оплате. Для этого используется случайный идентификатор сессии, дата, номер произведения и вид события. При покупке идентификатор может связываться с записью платежа для подсчёта конверсии. Сырые события предназначены для анализа за последние 90 дней; платёжные записи сохраняются отдельно. Для ограничения злоупотреблений используются технические данные, включая идентификатор аккаунта либо хеш сетевого адреса. Разрешение на статистику можно изменить в разделе «Настройки статистики» внизу сайта; выбор хранится в браузере (при необходимости в техническом cookie, без идентификатора пользователя); чтение и оплата останутся доступны. Отказ не удаляет уже записанные события.</p>
+<p>2.3. В личных сообщениях сохраняются текст, время отправки, сведения об отправителе и прочтении. Обращения в поддержку доступны администрации; рабочие диалоги — участникам с соответствующими правами. Для гостевой переписки используется случайный ключ, хранящийся в браузере, и его хеш на сервере. Удаление ключа лишает гостя доступа к диалогу, но не удаляет серверную переписку. Для защиты от спама применяются ограничения частоты запросов. Личные сообщения не являются сквозно зашифрованными.</p>
+<p>2.4. По выбору Пользователя в каталоге может собираться статистика открытий произведений, чтения и переходов к оплате. Для этого используется случайный идентификатор сессии, дата, номер произведения и вид события. При покупке идентификатор может связываться с записью платежа для подсчёта конверсии. Сырые события предназначены для анализа за последние 90 дней; платёжные записи сохраняются отдельно. Для ограничения злоупотреблений используются технические данные, включая идентификатор аккаунта либо хеш сетевого адреса. Разрешение на статистику можно изменить в разделе «Настройки статистики» внизу сайта; выбор хранится в браузере (при необходимости в техническом cookie, без идентификатора пользователя); чтение и оплата останутся доступны. Отказ не удаляет уже записанные события.</p>
 <p>2.2. Сервис не требует от Пользователя предоставления паспортных данных, документов, фотографий или другой личной информации, кроме минимально необходимой для работы.</p>
 <h3 style="margin:18px 0 6px">3. Использование информации</h3>
 <p>3.1. Сервис может использовать полученную информацию исключительно для:</p>
@@ -2091,7 +2161,7 @@
 </div>
 
 <!-- Supabase SDK -->
-<script src="site-boot.js?v=20261211-6" defer></script>
+<script src="site-boot.js?v=20261211-7" defer></script>
 
 <!-- ══════════════ TYPO MODAL ══════════════ -->
 <div class="modal-overlay" id="typo-modal" onclick="if(event.target===this)closeTypoModal()">

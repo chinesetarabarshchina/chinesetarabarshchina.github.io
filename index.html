@@ -460,6 +460,9 @@
   .work-genre { font-size: 0.7rem; letter-spacing: 0.12em; text-transform: uppercase; color: var(--gold); margin-bottom: 6px; }
   .work-title { font-family: 'Playfair Display', serif; font-size: 1.1rem; color: var(--red); margin-bottom: 6px; line-height: 1.3; }
   .work-author { font-size: 0.9rem; color: var(--muted); font-style: italic; margin-bottom: 6px; }
+.translator-credit{font-size:.92rem;color:var(--ink);margin:10px 0;overflow-wrap:anywhere;line-height:1.35}
+.translator-credit span{color:var(--muted)}
+.translator-credit.compact{font-size:.82rem;margin:5px 0 8px;color:var(--ink)}
   .work-desc { font-size: 0.88rem; color: var(--muted); line-height: 1.55; margin: 0; }
 
   /* admin edit pencil on card */
@@ -1752,6 +1755,7 @@
         <div class="form-group"><label>Тип (ГЕТ / СЛЭШ)</label><input type="text" id="admin-book-badge" placeholder="СЛЭШ"></div>
         <div class="form-group"><label>Название</label><input type="text" id="admin-book-title" placeholder="Название"></div>
         <div class="form-group"><label>Автор</label><input type="text" id="admin-book-author" placeholder="Автор"></div>
+        <div class="form-group"><label for="admin-book-translator">Переводчик</label><input type="text" id="admin-book-translator" maxlength="100" placeholder="Ник переводчика (необязательно)"></div>
         <div class="form-group"><label>Жанры (одной строкой)</label><input type="text" id="admin-book-genre" placeholder="Романтика · Уся"></div>
         <div class="form-group"><label>Метаданные</label><input type="text" id="admin-book-meta" placeholder="736 стр. · 84 части"></div>
         <div class="form-group"><label>Теги (через запятую)</label><input type="text" id="admin-book-tags" placeholder="Романтика, Уся"></div>
@@ -2218,7 +2222,11 @@ function toLocalInput(iso){ if(!iso)return ''; const d=new Date(iso); const z=n=
 // ═══ ЗАГРУЗКА ДАННЫХ ═════════════════════════
 // access_code больше не запрашивается — проверка идёт через RPC check_book_code
 const BOOK_COLS_BASE='id,badge,title,author,genre,meta,tags,desc,cover,access_enabled,price';
-const BOOK_COLS=BOOK_COLS_BASE+',free_chapters';
+const BOOK_COLS=BOOK_COLS_BASE+',free_chapters,translator';
+function translatorCredit(b,compact=false){
+  const nick=String(b?.translator||'').trim();
+  return nick?'<div class="translator-credit'+(compact?' compact':'')+'"><span>Переводчик:</span> '+esc(nick)+'</div>':'';
+}
 function showLoadError(err){
   const el=document.getElementById('global-err'); if(!el) return;
   el.innerHTML='Не удалось загрузить данные ('+esc(err)+'). <button onclick="location.reload()" style="margin-left:8px;background:#f5ead6;color:#8b1a1a;border:none;padding:4px 12px;cursor:pointer;font-family:inherit">Повторить</button>';
@@ -2903,6 +2911,7 @@ function openBookModal(id){
     '<div class="modal-author">'+esc(b.author)+'</div>'+
     '<div class="modal-meta">'+esc(b.meta||'')+'</div>'+
     '<div class="modal-tags">'+tags.map(t=>'<span class="modal-tag">'+esc(t)+'</span>').join('')+'</div>'+
+    translatorCredit(b)+
     '<div class="modal-desc">'+esc(b.desc||'')+'</div>'+
     progHtml+
     '<div class="modal-actions">'+
@@ -3088,7 +3097,7 @@ function renderBookHeader(b){
   document.getElementById('book-detail-header').innerHTML=
     '<button class="btn-plain" onclick="goBack()" style="margin-bottom:16px">← Назад</button>'+
     '<div class="section-tag">Произведение</div><h2>'+esc(b.title)+'</h2>'+
-    '<p style="color:var(--muted);font-style:italic">'+esc(b.author)+'</p>'+
+    '<p style="color:var(--muted);font-style:italic">'+esc(b.author)+'</p>'+translatorCredit(b,true)+
     (b.access_enabled?'<p style="color:var(--gold);font-size:0.82rem;margin-top:4px">'+(isAdmin||isBookUnlocked(b.id)?'Полный доступ открыт':(freePreviewCount(b.id)?'Первые '+Math.min(freePreviewCount(b.id),getChapters(b.id).filter(c=>!isScheduled(c)).length)+' гл. бесплатно · далее полный доступ':'🔒 Главы закрыты кодом доступа'))+'</p>':'')+
     (!isAdmin&&!isBookUnlocked(b.id)&&freePreviewCount(b.id)>0&&firstLockedChapter(b.id)>=0?'<div style="margin-top:12px">'+previewPurchaseButton(b.id,firstLockedChapter(b.id),b.price?'Открыть все главы · '+Number(b.price).toLocaleString('ru-RU')+' ₽':'Открыть все главы')+'</div>':'')+
     '<div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:10px">'+continueBtn(b.id,'btn-plain filled')+(currentUser?subBtn(b.id):'')+
@@ -3637,7 +3646,7 @@ function renderWorksGrid(){
       '<div class="work-badge">'+esc(b.badge)+(hasNew?'<span class="badge-new">Новая</span>':'')+'</div>'+
       '<div class="work-genre">'+esc(b.genre||'')+'</div>'+
       '<div class="work-title">'+esc(b.title)+'</div>'+
-      '<div class="work-author">'+esc(b.author)+'</div>'+
+      '<div class="work-author">'+esc(b.author)+'</div>'+translatorCredit(b,true)+
       '<p class="work-desc">'+esc(b.meta||'')+'</p>'+
       (prog.total&&currentUser?'<div class="prog-bar" style="margin-top:10px"><div class="prog-fill" style="width:'+prog.pct+'%"></div></div><div class="prog-label">'+prog.done+'/'+prog.total+' гл.</div>':'')+
       (b.cover?'</div>':'')+'</div>';
@@ -3840,7 +3849,7 @@ function renderSaved(){
       '<button class="saved-remove" onclick="toggleSave('+b.id+')" title="Убрать">✕</button>'+
       '<div class="work-badge" style="margin-bottom:8px">'+esc(b.badge||'')+'</div>'+
       '<div class="work-title" style="margin-bottom:4px">'+esc(b.title)+'</div>'+
-      '<div class="work-author" style="margin-bottom:6px">'+esc(b.author||'')+'</div>'+
+      '<div class="work-author" style="margin-bottom:6px">'+esc(b.author||'')+'</div>'+translatorCredit(b,true)+
       (prog.total?'<div class="prog-bar" style="margin-bottom:4px"><div class="prog-fill" style="width:'+prog.pct+'%"></div></div><div class="prog-label" style="margin-bottom:8px">'+prog.done+'/'+prog.total+' гл.</div>':'')+
       '<button class="btn-plain" onclick="_navStack.length=0;openBookDetail('+b.id+')">Читать →</button></div>';
   }).join('')+'</div>';
@@ -4281,7 +4290,7 @@ function renderAdminChapters(){
 // — Книги
 async function adminSaveBook(){
   const f=id=>document.getElementById(id).value.trim();
-  const badge=f('admin-book-badge'),title=f('admin-book-title'),author=f('admin-book-author');
+  const badge=f('admin-book-badge'),title=f('admin-book-title'),author=f('admin-book-author'),translator=f('admin-book-translator')||null;
   const genre=f('admin-book-genre'),meta=f('admin-book-meta'),desc=f('admin-book-desc');
   const cover=f('admin-book-cover');
   const tags=f('admin-book-tags');
@@ -4296,10 +4305,10 @@ async function adminSaveBook(){
   const codePatch = access_code ? {access_code} : (access_enabled ? {} : {access_code:null});
   const books=getData('books',[]);
   if(editingBookId){
-    const {error}=await sbUpdate('books',{badge,title,author,genre,meta,tags,desc,cover:cover||null,access_enabled,price,free_chapters,...codePatch},'id',editingBookId);
+    const {error}=await sbUpdate('books',{badge,title,author,translator,genre,meta,tags,desc,cover:cover||null,access_enabled,price,free_chapters,...codePatch},'id',editingBookId);
     if(error){showMsg(msg,'Ошибка: '+error.message,'error');return;}
     const i=books.findIndex(b=>String(b.id)===String(editingBookId));
-    if(i!==-1) books[i]={...books[i],badge,title,author,genre,meta,tags,desc,cover:cover||null,access_enabled,price,free_chapters};
+    if(i!==-1) books[i]={...books[i],badge,title,author,translator,genre,meta,tags,desc,cover:cover||null,access_enabled,price,free_chapters};
     _cache['books']=books;
     try{const sc=JSON.parse(localStorage.getItem('_siteCache')||'{}');sc.books=books;localStorage.setItem('_siteCache',JSON.stringify(sc));}catch(_){}
     showMsg(msg,'Обновлено!','success');
@@ -4310,7 +4319,7 @@ async function adminSaveBook(){
     const {data,error}=await sbFetch('books?select='+BOOK_COLS,{
       method:'POST',
       headers:{'Prefer':'return=representation'},
-      body:JSON.stringify({id:newId,badge,title,author,genre,meta,tags,desc,cover:cover||null,access_enabled,price,free_chapters,access_code:access_code||null})
+      body:JSON.stringify({id:newId,badge,title,author,translator,genre,meta,tags,desc,cover:cover||null,access_enabled,price,free_chapters,access_code:access_code||null})
     });
     const insertedBook=Array.isArray(data)?data[0]:data;
     if(!error && insertedBook){ books.push(insertedBook); showMsg(msg,'Добавлено!','success'); }
@@ -4323,6 +4332,7 @@ function adminEditBookForm(id){
   document.getElementById('admin-book-badge').value=b.badge||'';
   document.getElementById('admin-book-title').value=b.title||'';
   document.getElementById('admin-book-author').value=b.author||'';
+  document.getElementById('admin-book-translator').value=b.translator||'';
   document.getElementById('admin-book-genre').value=b.genre||'';
   document.getElementById('admin-book-meta').value=b.meta||'';
   document.getElementById('admin-book-tags').value=typeof b.tags==='object'?(b.tags||[]).join(', '):(b.tags||'');
@@ -4340,7 +4350,7 @@ function adminEditBookForm(id){
 }
 function adminCancelBookEdit(){
   editingBookId=null;
-  ['admin-book-badge','admin-book-title','admin-book-author','admin-book-genre','admin-book-meta','admin-book-tags','admin-book-desc','admin-book-cover','admin-book-access-code','admin-book-price']
+  ['admin-book-badge','admin-book-title','admin-book-author','admin-book-translator','admin-book-genre','admin-book-meta','admin-book-tags','admin-book-desc','admin-book-cover','admin-book-access-code','admin-book-price']
     .forEach(id=>document.getElementById(id).value='');
   document.getElementById('admin-book-access-enabled').checked=false;
   document.getElementById('admin-book-free-chapters').value='0';

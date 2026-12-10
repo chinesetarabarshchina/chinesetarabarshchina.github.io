@@ -2216,7 +2216,7 @@ function loadDocxLibrary(){
   if(!_docxLibraryPromise)_docxLibraryPromise=window.loadSiteDependency('vendor/mammoth-1.6.0.js',()=>window.mammoth,12000).catch(e=>{_docxLibraryPromise=null;throw e;});
   return _docxLibraryPromise;
 }
-let _docxParsed=[];
+let _docxParsed=[],_docxBatch=null,_docxBusy=false;
 function previewDocxImport(e){
   const file=e.target.files[0]; if(!file)return;
   document.getElementById('docx-filename').textContent=file.name;
@@ -2263,47 +2263,50 @@ function renderDocxPreview(){
   wrap.style.display=_docxParsed.length?'':'none';
 }
 async function importDocxChapters(){
-  if(!_docxParsed.length)return;
-  const bookSel=document.getElementById('admin-chapter-book');
-  const bookId=parseInt(bookSel.value);
-  const msg=document.getElementById('docx-import-msg');
-  if(!bookId||isNaN(bookId)){showMsg(msg,'⚠ Сначала выберите произведение!','error');return;}
-  const existing=getChapters(bookId);
-  const maxOrder=existing.length?Math.max(...existing.map(c=>c.order||0)):0;
-  const moGen=['января','февраля','марта','апреля','мая','июня','июля','августа','сентября','октября','ноября','декабря'];
-  const now2=new Date();
-  const dateStr=moscowDateLabel(now2);
-  const newChaps=_docxParsed.map((ch,i)=>({
-    id:'ch'+bookId+'-'+Date.now()+'-'+i+'-'+Math.random().toString(36).slice(2,6),
-    book_id:bookId, title:ch.title, text:ch.text, img:null,
-    order:maxOrder+i+1, date:dateStr
-  }));
-  // Вставляем чанками по 20 глав — Supabase не принимает 100+ строк за раз
-  const CHUNK=20;
-  const allInserted=[];
-  showMsg(msg,'⏳ Импортирую '+newChaps.length+' глав, подождите…','');
-  for(let i=0;i<newChaps.length;i+=CHUNK){
-    const chunk=newChaps.slice(i,i+CHUNK);
-    const {data:chunkData,error}=await sbFetch(
-      'chapters?select=id,book_id,title,img,order,date,publish_at',
-      {method:'POST', body:JSON.stringify(chunk),
-       headers:{'Prefer':'return=representation'}}
-    );
-    if(error){
-      showMsg(msg,'❌ Ошибка на главе '+(i+1)+': '+error.message,'error');
-      return;
+  if(_docxBusy||!_docxParsed.length)return;
+  const bookId=Number(document.getElementById('admin-chapter-book').value),msg=document.getElementById('docx-import-msg'),uid=currentUser?.uid;
+  if(!Number.isSafeInteger(bookId)||bookId<=0){showMsg(msg,'Сначала выберите произведение.','error');return;}
+  if(!uid||currentUser.role!=='admin')return;
+  _docxBusy=true;
+  const parsed=_docxParsed;
+  try{
+    if(!_docxBatch||_docxBatch.parsed!==parsed||_docxBatch.bookId!==bookId||_docxBatch.uid!==uid){
+      const res=await sbSelect('chapters','select=order&book_id=eq.'+bookId+'&order=order.desc.nullslast&limit=1');
+      if(res.error||!Array.isArray(res.data))throw new Error(res.error?.message||'Не удалось проверить нумерацию глав.');
+      const maxOrder=Number(res.data[0]?.order)||0,date=moscowDateLabel(),batchId=dmUuid();
+      _docxBatch={parsed,bookId,uid,rows:parsed.map((ch,k)=>({id:'ch'+bookId+'-'+batchId+'-'+k,book_id:bookId,title:ch.title,text:ch.text,img:null,order:maxOrder+k+1,date})),confirmed:new Set()};
     }
-    if(chunkData) allInserted.push(...(Array.isArray(chunkData)?chunkData:[chunkData]));
-    showMsg(msg,'⏳ Загружено '+(Math.min(i+CHUNK,newChaps.length))+' из '+newChaps.length+'…','');
-  }
-  const chs=getData('chapters',[]); _cache['chapters']=[...chs,...allInserted];
-  showMsg(msg,'✅ Импортировано '+allInserted.length+' глав!','success');
-  renderAdminChapters();
-  if(currentBookId===bookId) renderChaptersList(bookId);
-  cancelDocxImport();
+    const batch=_docxBatch,cols='id,book_id,title,img,order,date,publish_at';
+    for(let i=0;i<batch.rows.length;i+=20){
+      if(currentUser?.uid!==uid||_docxParsed!==parsed||Number(document.getElementById('admin-chapter-book').value)!==bookId)throw new Error('Импорт остановлен: изменился аккаунт, файл или произведение.');
+      const chunk=batch.rows.slice(i,i+20).filter(x=>!batch.confirmed.has(x.id));
+      if(!chunk.length)continue;
+      showMsg(msg,'Загружено '+batch.confirmed.size+' из '+batch.rows.length+' глав…','');
+      const write=await sbFetch('chapters?on_conflict=id&select='+cols,{method:'POST',body:JSON.stringify(chunk),headers:{Prefer:'resolution=ignore-duplicates,return=representation'}});
+      // A response can be lost after the database commits. Verify the same IDs before retrying.
+      const check=await sbSelect('chapters','select='+cols+'&id=in.('+chunk.map(x=>x.id).join(',')+')');
+      if(currentUser?.uid!==uid)throw new Error('Аккаунт изменился.');
+      if(check.error||!Array.isArray(check.data))throw new Error(check.error?.message||write.error?.message||'Не удалось подтвердить импорт.');
+      const expected=new Map(chunk.map(x=>[x.id,x])),cache=new Map(getData('chapters',[]).map(x=>[String(x.id),x]));
+      for(const row of check.data){
+        const want=expected.get(row.id);
+        if(!want||Number(row.book_id)!==bookId||Number(row.order)!==want.order||row.title!==want.title)throw new Error('Конфликт данных при импорте.');
+        batch.confirmed.add(row.id);cache.set(String(row.id),row);
+      }
+      _cache.chapters=[...cache.values()];
+      if(chunk.some(x=>!batch.confirmed.has(x.id)))throw new Error(write.error?.message||'Не все главы сохранены.');
+    }
+    showMsg(msg,'Импортировано '+batch.confirmed.size+' глав!','success');
+    _docxBatch=null;_docxBusy=false;
+    renderAdminChapters();if(currentBookId===bookId)renderChaptersList(bookId);cancelDocxImport();
+  }catch(e){
+    showMsg(msg,'Импорт не завершён: '+e.message+' Подтверждено глав: '+(_docxBatch?.confirmed.size||0)+'. Повторите импорт этого же файла в текущей форме.','error');
+    renderAdminChapters();
+  }finally{_docxBusy=false;}
 }
 function cancelDocxImport(){
-  _docxParsed=[];
+  if(_docxBusy)return;
+  _docxBatch=null;_docxParsed=[];
   document.getElementById('docx-preview-wrap').style.display='none';
   document.getElementById('docx-filename').textContent='';
   document.getElementById('docx-import-input').value='';

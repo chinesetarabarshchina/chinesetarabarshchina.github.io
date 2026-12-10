@@ -1438,8 +1438,9 @@
       <div class="hero-text fade-in">
         <div class="section-tag">О сайте</div>
         <h2>Китайская литература<br><em>без купюр и спешки</em></h2>
-        <p class="hero-quote" id="home-quote">«Если тебе трудно читать — значит, переводчик плохо поработал»</p>
-        <p id="home-desc">Здесь я публикую любительские переводы китайских новелл — романтика, исторические драмы, приключения. Переводы делаются с душой, без дедлайнов и совершенно бесплатно.</p>
+        <p class="hero-quote" id="home-quote">«Переводчики тоже люди»</p>
+        <p id="home-desc" style="white-space:pre-line">Здесь я публикую любительские переводы китайских новелл.
+ЕСЛИ НИЖЕ ВО ВКЛАДКЕ ПЕРЕВОДЫ НЕТ РАБОТ, ТО ИСПОЛЬЗУЙТЕ ВПН.</p>
         <div id="home-admin-bar" style="display:none;margin-top:16px">
           <button class="btn-plain" onclick="openEditText('home')">✎ Редактировать текст главной</button>
         </div>
@@ -1514,19 +1515,15 @@
       <h2>Кто за этим стоит</h2>
       <div class="about-grid">
         <div>
-          <p id="about-p1">Привет! Я — автор проекта «Китайская тарабарщина». Занимаюсь любительскими переводами китайских новелл просто потому, что люблю эту литературу и хочу делиться ею с русскоязычными читателями.</p>
-          <p id="about-p2">Перевожу новеллы любимых авторов и стараюсь таким образом распространить и поддержать их творчество. Все переводы бесплатны и публикуются на платформе Фикбук.</p>
+          <p id="about-p1">Привет! Я Дракон — автор проекта «Китайская тарабарщина».</p>
+          <p id="about-p2">Перевожу новеллы любимых авторов. Все переводы находятся в свободном или закрытом доступе, а также разрешено распространение бесплатных работ.</p>
           <div id="about-admin-bar" style="display:none;margin-top:14px">
             <button class="btn-plain" onclick="openEditText('about')">✎ Редактировать</button>
           </div>
         </div>
         <div class="about-aside">
           <div class="aside-title">Жанры</div>
-          <div class="tag-list" id="about-genres" style="margin-bottom:20px;">
-            <span class="tag">Романтика</span><span class="tag">Исторические</span>
-            <span class="tag">Фэнтези</span><span class="tag">Уся</span>
-            <span class="tag">Дорама</span><span class="tag">Сянься</span>
-          </div>
+          <div class="tag-list" id="about-genres" style="margin-bottom:20px;"><span class="tag">Романтика</span><span class="tag">Исторические</span><span class="tag">Фэнтези</span><span class="tag">Уся</span><span class="tag">Сянься</span><span class="tag">Повседневность</span></div>
           <a onclick="installApp()" class="install-link link-tile featured" style="display:none;margin-bottom:16px;cursor:pointer"><span class="svc-ico" style="background:var(--red);display:flex;align-items:center;justify-content:center;color:var(--parchment)">📲</span><span><div class="lt-name">Приложение</div><div class="lt-sub">иконка на рабочем столе</div></span></a>
           <div class="aside-title" style="margin-top:20px;">Ссылки</div>
           <div class="link-tiles">
@@ -1725,7 +1722,7 @@
       <div class="form-group"><label>Название главы</label><input type="text" id="admin-chapter-title" placeholder="Глава 1. Название"></div>
       <div class="form-group"><label>Текст главы</label><textarea id="admin-chapter-text" style="min-height:260px;font-size:0.95rem" placeholder="Вставьте полный текст главы здесь..."></textarea></div>
       <div class="form-group"><label>Изображение к главе (URL, необязательно)</label><input type="text" id="admin-chapter-img" placeholder="https://..."></div>
-      <div class="form-group"><label>Опубликовать в (пусто — сразу)</label><input type="datetime-local" id="admin-chapter-publish"></div>
+      <div class="form-group"><label>Опубликовать в (МСК, UTC+3; пусто — сразу)</label><input type="datetime-local" id="admin-chapter-publish"></div>
       <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
         <button class="btn-plain filled" id="btn-save-chapter" onclick="adminSaveChapter()">Сохранить главу</button>
         <button class="btn-plain" id="btn-test-connection" onclick="testSupabaseConnection()" style="margin-left:8px">🔌 Проверить подключение</button>
@@ -1837,7 +1834,7 @@
 </div>
 <div class="admin-pane" id="admin-pane-sales">
   <div class="section-tag">Аналитика продаж и чтения</div>
-  <div class="form-group"><label>Период (UTC)</label><select id="sales-days" onchange="renderSalesOverview()"><option value="7">7 дней</option><option value="30" selected>30 дней</option><option value="90">90 дней</option></select></div>
+  <div class="form-group"><label>Период (МСК, UTC+3)</label><select id="sales-days" onchange="renderSalesOverview()"><option value="7">7 дней</option><option value="30" selected>30 дней</option><option value="90">90 дней</option></select></div>
   <button class="btn-plain" onclick="renderSalesOverview()">Обновить</button><div id="sales-results"></div>
 </div>
 <div class="admin-pane" id="admin-pane-promos">
@@ -1846,7 +1843,7 @@
   <div class="form-group"><label>Промокод</label><input id="promo-code" maxlength="32" placeholder="WELCOME10"></div>
   <div class="form-group"><label>Скидка, %</label><input type="number" id="promo-percent" min="1" max="90" value="10"></div>
   <div class="form-group"><label>Произведение</label><select id="promo-book"></select></div>
-  <div class="form-group"><label>Срок действия (местное время; пусто — бессрочно)</label><input type="datetime-local" id="promo-expires"></div>
+  <div class="form-group"><label>Срок действия (МСК, UTC+3; пусто — бессрочно)</label><input type="datetime-local" id="promo-expires"></div>
   <button class="btn-plain filled" onclick="savePromo()">Сохранить промокод</button><div id="promo-list"></div>
 </div>
 <div class="admin-pane" id="admin-pane-translators">

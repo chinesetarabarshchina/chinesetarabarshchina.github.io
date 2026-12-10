@@ -176,8 +176,12 @@ function getChapters(bookId){
 }
 
 function isScheduled(ch){ return !!(ch&&ch.publish_at&&new Date(ch.publish_at).getTime()>Date.now()); }
-function fmtDateTime(iso){ try{return new Date(iso).toLocaleString('ru-RU',{day:'numeric',month:'long',hour:'2-digit',minute:'2-digit'});}catch(_){return iso;} }
-function toLocalInput(iso){ if(!iso)return ''; const d=new Date(iso); const z=n=>String(n).padStart(2,'0'); return d.getFullYear()+'-'+z(d.getMonth()+1)+'-'+z(d.getDate())+'T'+z(d.getHours())+':'+z(d.getMinutes()); }
+const SITE_TZ='Europe/Moscow';
+function fmtDateTime(iso){if(!iso)return '';const d=new Date(iso);return Number.isFinite(d.getTime())?d.toLocaleString('ru-RU',{timeZone:SITE_TZ,day:'numeric',month:'long',year:'numeric',hour:'2-digit',minute:'2-digit'})+' МСК':'';}
+function toLocalInput(iso){if(!iso)return '';const d=new Date(iso);return Number.isFinite(d.getTime())?new Date(d.getTime()+10800000).toISOString().slice(0,16):'';}
+function moscowInputToIso(value){if(!value)return null;if(!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(value))throw new Error('Некорректная дата (МСК)');const d=new Date(value+':00+03:00');if(!Number.isFinite(d.getTime())||toLocalInput(d.toISOString())!==value)throw new Error('Некорректная дата (МСК)');return d.toISOString();}
+function moscowDay(value=new Date()){return new Date(new Date(value).getTime()+10800000).toISOString().slice(0,10);}
+function moscowDateLabel(value=new Date()){return new Date(value).toLocaleDateString('ru-RU',{timeZone:SITE_TZ,day:'numeric',month:'long',year:'numeric'}).replace(/\s*г\.?$/,'');}
 // ═══ ЗАГРУЗКА ДАННЫХ ═════════════════════════
 // access_code больше не запрашивается — проверка идёт через RPC check_book_code
 const BOOK_COLS_BASE='id,badge,title,author,genre,meta,tags,desc,cover,access_enabled,price';
@@ -232,7 +236,10 @@ async function loadSiteData(){
     if(cached){
       const val = JSON.parse(cached);
       if(val && Array.isArray(val.books) && !getData('books',[]).length){
-        Object.assign(_cache, val);
+        // A pre-upgrade cache must not bring obsolete homepage copy back.
+        const {home_quote,home_desc,about_p1,about_p2,about_genres,...catalog}=val;
+        Object.assign(_cache,catalog);
+        if(val.copy_version===2)Object.assign(_cache,{home_quote,home_desc,about_p1,about_p2,about_genres});
         renderWorksGrid(); renderBlogPosts(); applyTexts();
         hideLoading();
       }
@@ -326,17 +333,13 @@ async function loadSiteData(){
 
     const textsData = textsRes.data && textsRes.data[0];
     if(textsData){
-      _cache['home_quote'] = textsData.home_quote || _cache['home_quote'] || '«Если тебе трудно читать — значит, переводчик плохо поработал»';
-      _cache['home_desc'] = textsData.home_desc || _cache['home_desc'] || 'Здесь я публикую любительские переводы китайских новелл.';
-      _cache['about_p1'] = textsData.about_p1 || _cache['about_p1'] || 'Привет! Я — автор проекта «Китайская тарабарщина».';
-      _cache['about_p2'] = textsData.about_p2 || _cache['about_p2'] || 'Перевожу новеллы любимых авторов. Все переводы бесплатны.';
-      if(textsData.about_genres) _cache['about_genres'] = textsData.about_genres;
+      for(const key of Object.keys(SITE_TEXT_DEFAULTS))_cache[key]=typeof textsData[key]==='string'&&textsData[key].trim()?textsData[key]:SITE_TEXT_DEFAULTS[key];
     }
 
     if(booksRes.data&&chaptersRes.data)try{ localStorage.setItem('_siteCache', JSON.stringify({
       books:_cache['books']||[], chapters:_cache['chapters']||[], blog_posts:_cache['blog_posts']||[],
-      home_quote:_cache['home_quote']||'', home_desc:_cache['home_desc']||'',
-      about_p1:_cache['about_p1']||'', about_p2:_cache['about_p2']||'', about_genres:_cache['about_genres']||''
+      copy_version:2,home_quote:siteText('home_quote'),home_desc:siteText('home_desc'),
+      about_p1:siteText('about_p1'),about_p2:siteText('about_p2'),about_genres:siteText('about_genres')
     })); localStorage.setItem('_siteCacheTs', Date.now()); }catch(_){}
 
     renderWorksGrid(); renderBlogPosts(); applyTexts(); renderSaved();
@@ -600,8 +603,10 @@ function isNew(ch){
     'июля':6,'августа':7,'сентября':8,'октября':9,'ноября':10,'декабря':11};
   const p=ch.date.trim().split(' ');
   if(p.length<3)return false;
-  const d=new Date(+p[2],mo[p[1]],+p[0]);
-  return !isNaN(d)&&(Date.now()-d)<7*24*3600*1000;
+  if(mo[p[1]]===undefined||isScheduled(ch))return false;
+  const d=Date.UTC(+p[2],mo[p[1]],+p[0])-10800000;
+  const age=Date.now()-d;
+  return Number.isFinite(d)&&age>=0&&age<7*86400000;
 }
 
 // ═══ АВАТАРКИ ════════════════════════════════
@@ -773,13 +778,21 @@ function compressImage(file, maxSize){
 }
 
 // ═══ ТЕКСТЫ САЙТА ═════════════════════════════
-const DEFAULT_GENRES='Романтика, Исторические, Фэнтези, Уся, Дорама, Сянься';
+const DEFAULT_GENRES='Романтика, Исторические, Фэнтези, Уся, Сянься, Повседневность';
+const SITE_TEXT_DEFAULTS=Object.freeze({
+ home_quote:'«Переводчики тоже люди»',
+ home_desc:'Здесь я публикую любительские переводы китайских новелл.\nЕСЛИ НИЖЕ ВО ВКЛАДКЕ ПЕРЕВОДЫ НЕТ РАБОТ, ТО ИСПОЛЬЗУЙТЕ ВПН.',
+ about_p1:'Привет! Я Дракон — автор проекта «Китайская тарабарщина».',
+ about_p2:'Перевожу новеллы любимых авторов. Все переводы находятся в свободном или закрытом доступе, а также разрешено распространение бесплатных работ.',
+ about_genres:DEFAULT_GENRES
+});
+function siteText(k){const v=_cache[k];return typeof v==='string'&&v.trim()&&!v.includes('переводчик плохо поработал')?v:SITE_TEXT_DEFAULTS[k]||'';}
 function applyTexts(){
   const s=(id,v)=>{const el=document.getElementById(id);if(el)el.textContent=v;};
-  s('home-quote',getData('home_quote','«Если тебе трудно читать — значит, переводчик плохо поработал»'));
-  s('home-desc',getData('home_desc','Здесь я публикую любительские переводы китайских новелл — романтика, исторические драмы, приключения.'));
-  s('about-p1',getData('about_p1','Привет! Я — автор проекта «Китайская тарабарщина».'));
-  s('about-p2',getData('about_p2','Перевожу новеллы любимых авторов. Все переводы бесплатны и публикуются на Фикбуке.'));
+  s('home-quote',siteText('home_quote'));
+  s('home-desc',siteText('home_desc'));
+  s('about-p1',siteText('about_p1'));
+  s('about-p2',siteText('about_p2'));
   const gEl=document.getElementById('about-genres');
   if(gEl){
     const list=String(getData('about_genres',DEFAULT_GENRES)||'').split(/[,;·\n]+/).map(x=>x.trim()).filter(Boolean).slice(0,30);
@@ -1162,7 +1175,7 @@ async function renderAdminTypos(){
       '<div class="notif-source">📖 '+esc(b.title||('Книга '+t.book_id))+' · '+esc(t.chapter_title||'')+'</div>'+
       '<div style="font-style:italic;margin:6px 0;border-left:2px solid var(--red);padding-left:8px">'+esc(t.fragment)+'</div>'+
       (t.comment?'<div style="font-size:0.92rem">💬 '+esc(t.comment)+'</div>':'')+
-      '<div style="font-size:0.75rem;color:var(--muted);margin-top:4px">'+esc(t.nickname||'')+' · '+esc(new Date(t.created_at).toLocaleString('ru-RU'))+'</div>'+
+      '<div style="font-size:0.75rem;color:var(--muted);margin-top:4px">'+esc(t.nickname||'')+' · '+esc(fmtDateTime(t.created_at))+'</div>'+
       '</div><div style="display:flex;flex-direction:column;gap:6px">'+
       '<button class="btn-sm" onclick="openTypoChapter('+Number(t.book_id)+',\''+jsq(t.chapter_id)+'\')">Открыть</button>'+
       '<button class="btn-sm" onclick="resolveTypo(\''+jsq(t.id)+'\','+!t.resolved+')">'+(t.resolved?'Вернуть':'✓ Исправлено')+'</button>'+
@@ -1753,7 +1766,7 @@ async function postComment(key){
       reply_to_text:savedReply?savedReply.text:null,
       reply_to_uid:(savedReply&&savedReply.uid&&savedReply.uid!==currentUser.uid)?savedReply.uid:null,
       text,
-      date:new Date().toLocaleDateString('ru-RU',{day:'2-digit',month:'long',year:'numeric'})
+      date:moscowDateLabel()
     };
     console.log('postComment: inserting', JSON.stringify(newComment));
     const {data:inserted, error:insErr}=await sb.from('comments').insert(newComment).select();
@@ -2008,8 +2021,8 @@ async function adminSaveChapter(){
   const text=document.getElementById('admin-chapter-text').value.trim();
   const img=document.getElementById('admin-chapter-img').value.trim();
   const pubVal=document.getElementById('admin-chapter-publish').value;
-  const publish_at=pubVal?new Date(pubVal).toISOString():null;
   const msg=document.getElementById('admin-chapters-msg');
+  let publish_at;try{publish_at=moscowInputToIso(pubVal);}catch(e){showMsg(msg,e.message,'error');return;}
   if(!title||!text){showMsg(msg,'Заполните название и текст.','error');return;}
 
   _savingChapter=true;
@@ -2026,11 +2039,15 @@ async function adminSaveChapter(){
     }
 
     if(editingChapterId){
-      const {error}=await sbUpdate('chapters',{title,text,img:img||null,publish_at},'id',editingChapterId);
+      const patch={title,text,img:img||null,publish_at};
+      if(publish_at)patch.date=moscowDateLabel(publish_at);
+      const result=await sbUpdate('chapters',patch,'id',editingChapterId);
+      const updated=Array.isArray(result.data)?result.data[0]:result.data;
+      const error=result.error||(!updated?{message:'Изменения не сохранены. Проверьте права администратора.'}:null);
       if(!error){
         const chs=getData('chapters',[]);
         const i=chs.findIndex(c=>String(c.id)===String(editingChapterId));
-        if(i!==-1){chs[i]={...chs[i],title,img:img||null,publish_at};_cache['chapters']=chs;}
+        if(i!==-1){chs[i]=updated;_cache['chapters']=chs;}
         msg.innerHTML='<div class="msg success">✓ Глава обновлена!</div>';
         adminCancelEdit(); renderAdminChapters();
         if(currentBookId===bookId) renderChaptersList(bookId);
@@ -2041,7 +2058,7 @@ async function adminSaveChapter(){
     } else {
       const moGen=['января','февраля','марта','апреля','мая','июня','июля','августа','сентября','октября','ноября','декабря'];
       const now=publish_at?new Date(publish_at):new Date();
-      const dateStr=now.getDate()+' '+moGen[now.getMonth()]+' '+now.getFullYear();
+      const dateStr=moscowDateLabel(now);
 
       // Пробуем вставить. При конфликте — перечитываем maxOrder и пробуем снова.
       let inserted=null, error=null;
@@ -2201,7 +2218,7 @@ async function importDocxChapters(){
   const maxOrder=existing.length?Math.max(...existing.map(c=>c.order||0)):0;
   const moGen=['января','февраля','марта','апреля','мая','июня','июля','августа','сентября','октября','ноября','декабря'];
   const now2=new Date();
-  const dateStr=now2.getDate()+' '+moGen[now2.getMonth()]+' '+now2.getFullYear();
+  const dateStr=moscowDateLabel(now2);
   const newChaps=_docxParsed.map((ch,i)=>({
     id:'ch'+bookId+'-'+Date.now()+'-'+i+'-'+Math.random().toString(36).slice(2,6),
     book_id:bookId, title:ch.title, text:ch.text, img:null,
@@ -2402,10 +2419,10 @@ function renderAdminBlogList(){
     '<button class="btn-sm danger" onclick="adminDeleteBlog(\''+jsq(p.id)+'\')">✕</button></div>').join('');
 }
 async function loadAdminTexts(){
-  document.getElementById('admin-home-quote').value=getData('home_quote','');
-  document.getElementById('admin-home-desc').value=getData('home_desc','');
-  document.getElementById('admin-about-p1').value=getData('about_p1','');
-  document.getElementById('admin-about-p2').value=getData('about_p2','');
+  document.getElementById('admin-home-quote').value=siteText('home_quote');
+  document.getElementById('admin-home-desc').value=siteText('home_desc');
+  document.getElementById('admin-about-p1').value=siteText('about_p1');
+  document.getElementById('admin-about-p2').value=siteText('about_p2');
 }
 async function adminSaveTexts(){
   const updates={
@@ -2414,14 +2431,16 @@ async function adminSaveTexts(){
     about_p1:document.getElementById('admin-about-p1').value,
     about_p2:document.getElementById('admin-about-p2').value,
   };
-  Object.assign(_cache, updates);
-  const {error} = await sb.from('site_texts').upsert({id:1,...updates},{onConflict:'id'});
+  const {data,error} = await sb.from('site_texts').upsert({id:1,...updates},{onConflict:'id'}).select('home_quote,home_desc,about_p1,about_p2').single();
   const msgEl = document.getElementById('admin-texts-msg');
   if(error){
     console.error('adminSaveTexts error:', error);
     showMsg(msgEl,'Ошибка: '+error.message,'error');
     return;
   }
+  if(!data){showMsg(msgEl,'Сервер не подтвердил сохранение.','error');return;}
+  Object.assign(_cache,data);
+  try{const saved=JSON.parse(localStorage.getItem('_siteCache')||'{}');Object.assign(saved,data,{copy_version:2});localStorage.setItem('_siteCache',JSON.stringify(saved));}catch(_){}
   applyTexts(); showMsg(msgEl,'Сохранено!','success');
 }
 
@@ -2679,7 +2698,7 @@ async function submitNewThread(){
   showMsg(msg,'','');
   try{
     const media=await uploadForumFiles('new');
-    const date=new Date().toLocaleDateString('ru-RU',{day:'2-digit',month:'long',year:'numeric'});
+    const date=moscowDateLabel();
     const tid=crypto.randomUUID?crypto.randomUUID():'ft'+Date.now()+'-'+Math.random().toString(36).slice(2,8);
     const pid=crypto.randomUUID?crypto.randomUUID():'fp'+Date.now()+'-'+Math.random().toString(36).slice(2,8);
 
@@ -2741,7 +2760,7 @@ async function submitForumPost(threadId){
   if(btn){btn.disabled=true;btn.textContent='Отправка...';}
   try{
     const media=await uploadForumFiles('reply');
-    const date=new Date().toLocaleDateString('ru-RU',{day:'2-digit',month:'long',year:'numeric'});
+    const date=moscowDateLabel();
     const pid=crypto.randomUUID?crypto.randomUUID():'fp'+Date.now()+'-'+Math.random().toString(36).slice(2,8);
     const fullPost={id:pid,thread_id:threadId,text,media,author_uid:currentUser.uid,author_name:currentUser.nickname||currentUser.email,author_avatar:currentUser.avatar||null,is_admin:currentUser.role==='admin',date};
     const {error:ep1}=await sb.from('forum_posts').insert(fullPost);
@@ -3007,8 +3026,9 @@ function _parseDateRu(dateStr){
     'июля':6,'августа':7,'сентября':8,'октября':9,'ноября':10,'декабря':11};
   const p=dateStr.trim().replace(' г.','').split(' ');
   if(p.length<3)return 0;
-  const d=new Date(+p[2],mo[p[1]]||0,+p[0]);
-  return isNaN(d)?0:d.getTime();
+  if(mo[p[1]]===undefined)return 0;
+  const d=Date.UTC(+p[2],mo[p[1]],+p[0])-10800000;
+  return Number.isFinite(d)?d:0;
 }
 let _replyNotifs=[];
 async function loadNotifs(){
@@ -3137,7 +3157,7 @@ function renderAnalyticsChoice(){
 function recordCatalogStage(book,stage){
   if(currentUser?.role==='admin'||analyticsChoice()!=='yes')return;
   try{
-    const day=new Date().toISOString().slice(0,10);
+    const day=moscowDay();
     if(_catalogDay!==day){_catalogDay=day;_catalogSession=null;_catalogEvents.clear();}
     if(!_catalogSession){
       try{const stored=JSON.parse(sessionStorage.getItem('catalog-session')||'null');if(stored?.day===day)_catalogSession=stored.id;}catch(_){}
@@ -3168,7 +3188,7 @@ async function renderRevisionHistory(reset=false){
   if(generation!==_revisionRequest||!extEl('page-admin').classList.contains('active'))return;
   if(!rows.length&&reset)el.append(extText('p','История пока пуста.'));
   for(const r of rows){
-   const desc=(r.entity==='chapters'?'Глава: ':'Произведение: ')+(r.title||r.entity_id)+' · '+new Date(r.changed_at).toLocaleString('ru-RU')+' · '+(r.operation==='DELETE'?'Удаление':'Изменение');
+   const desc=(r.entity==='chapters'?'Глава: ':'Произведение: ')+(r.title||r.entity_id)+' · '+fmtDateTime(r.changed_at)+' · '+(r.operation==='DELETE'?'Удаление':'Изменение');
    extRow(el,[desc,extButton('Посмотреть',()=>viewRevision(r))]);
   }
   _revisionCursor=rows.length?rows[rows.length-1].revision_id:null;
@@ -3211,7 +3231,7 @@ async function renderSalesOverview(){
   const fill=document.createElement('div');fill.style.cssText='height:100%;background:var(--red);width:'+pct+'%';track.append(fill);funnelBox.append(row,track);
  }
  funnelBox.append(extText('p','До последней бесплатной главы дошли: '+Number(funnel.preview_end||0)+'. Учитывается её открытие, а не факт полного прочтения.'));
- funnelBox.append(extText('small','Последовательность событий внутри одной сессии, одной книги и одного дня UTC. Покупки без этой последовательности, в другом браузере или на другой день учитываются в продажах, но не в этой воронке.'));
+ funnelBox.append(extText('small','Последовательность событий внутри одной сессии, одной книги и одного дня по московскому времени. Покупки без этой последовательности, в другом браузере или на другой день учитываются в продажах, но не в этой воронке.'));
  el.append(funnelBox);
  const table=document.createElement('div');
  for(const b of rows)extRow(table,[b.title,'Карточки: '+b.card+' · Чтение: '+b.read+' · Граница: '+b.preview_end+' · Оплата: '+b.checkout,'Покупки: '+b.confirmed+' · '+money(b.confirmed_amount)]);
@@ -3221,17 +3241,23 @@ async function renderSalesOverview(){
 async function renderPromos(){
  const el=extEl('promo-list');if(!el)return;extFillBooks(extEl('promo-book'),'Все произведения');
  try{const rows=await extRpc('admin_list_promos');if(!extEl('page-admin').classList.contains('active'))return;el.replaceChildren();
- for(const r of rows){const book=getData('books',[]).find(b=>String(b.id)===String(r.book_id));
- extRow(el,[r.code+' · −'+r.percent+'% · '+(book?.title||'Все произведения')+' · '+(r.enabled?'Включён':'Выключен')+' · Покупок: '+r.confirmed_sales,extButton(r.enabled?'Выключить':'Включить',async()=>{try{await extRpc('admin_save_promo',{p_code:r.code,p_percent:r.percent,p_book:r.book_id,p_expires:r.expires_at,p_enabled:!r.enabled});await renderPromos();}catch(e){_alert(e.message);}})]);}
+ for(const r of rows){
+ const book=getData('books',[]).find(b=>String(b.id)===String(r.book_id));
+ const used=Number(r.issued_count||0),limit=r.max_uses;
+ const status=!r.enabled?'Выключен':r.expires_at&&Date.parse(r.expires_at)<=Date.now()?'Истёк':limit!=null&&used>=limit?'Лимит исчерпан':'Включён';
+ extRow(el,[r.code+' · −'+r.percent+'% · '+(book?.title||'Все произведения')+' · '+status+' · Активаций: '+used+' / '+(limit??'∞')+' · Оплачено: '+r.confirmed_sales+' · '+(r.expires_at?'До '+fmtDateTime(r.expires_at):'Бессрочно'),
+ extButton('Редактировать',()=>{extEl('promo-code').value=r.code;extEl('promo-percent').value=r.percent;extEl('promo-book').value=r.book_id??'';extEl('promo-expires').value=toLocalInput(r.expires_at);extEl('promo-max-uses').value=r.max_uses??'';extEl('promo-enabled').checked=r.enabled;}),
+ extButton(r.enabled?'Выключить':'Включить',async()=>{try{await extRpc('admin_save_promo_v2',{p_code:r.code,p_percent:r.percent,p_book:r.book_id,p_expires:r.expires_at,p_enabled:!r.enabled,p_max_uses:r.max_uses});await renderPromos();}catch(e){_alert(e.message);}})]);}
  if(!rows.length)el.append(extText('p','Промокодов пока нет.'));
  }catch(e){el.replaceChildren(extText('p',e.message));}
 }
 async function savePromo(){
- const code=extEl('promo-code').value.trim().toUpperCase(),percent=Number(extEl('promo-percent').value),book=extEl('promo-book').value,expires=extEl('promo-expires').value;
+ const code=extEl('promo-code').value.trim().toUpperCase(),percent=Number(extEl('promo-percent').value),book=extEl('promo-book').value,expires=extEl('promo-expires').value,rawLimit=extEl('promo-max-uses').value.trim(),limit=rawLimit?Number(rawLimit):null;
  if(!/^[A-Z0-9_-]{3,32}$/.test(code)||!Number.isInteger(percent)||percent<1||percent>90){_alert('Код: 3–32 латинских символа, цифры, дефис или подчёркивание. Скидка: 1–90%.');return;}
- try{if(!window.confirm('Сохранить промокод '+code+' со скидкой '+percent+'%?'))return;
- await extRpc('admin_save_promo',{p_code:code,p_percent:percent,p_book:book?Number(book):null,p_expires:expires?new Date(expires).toISOString():null,p_enabled:true});
- extEl('promo-code').value='';await renderPromos();}catch(e){_alert(e.message);}
+ if(limit!==null&&(!Number.isSafeInteger(limit)||limit<1||limit>1000000)){_alert('Лимит должен быть целым числом от 1 до 1000000. Пустое поле — без лимита.');return;}
+ try{const expiry=moscowInputToIso(expires);if(!window.confirm('Сохранить промокод '+code+' со скидкой '+percent+'%?'))return;
+ await extRpc('admin_save_promo_v2',{p_code:code,p_percent:percent,p_book:book?Number(book):null,p_expires:expiry,p_enabled:extEl('promo-enabled').checked,p_max_uses:limit});
+ extEl('promo-code').value='';extEl('promo-max-uses').value='';extEl('promo-enabled').checked=true;await renderPromos();}catch(e){_alert(e.message);}
 }
 async function renderTranslatorWorkspace(){
  const el=extEl('translator-workspace');if(!el||!currentUser)return;

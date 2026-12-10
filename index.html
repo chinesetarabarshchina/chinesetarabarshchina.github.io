@@ -647,7 +647,9 @@
     border-radius:3px; transition:background 0.2s, transform 0.2s;
   }
   .btn-stars:hover { background:rgba(196,154,42,0.18); transform:translateY(-2px); }
-  .support-note { margin-top:18px; font-size:0.85rem; color:var(--muted); position:relative; z-index:1; }
+  .catalog-telegram { margin-top:24px; display:flex; justify-content:flex-start; }
+  .catalog-telegram .btn { margin:0; text-align:center; box-sizing:border-box; max-width:100%; }
+  .support-actions > a { box-sizing:border-box; justify-content:center; text-align:center; }
 
   /* ══ ИКОНКИ СЕРВИСОВ ══ */
   .svc-ico{display:inline-block;width:32px;height:32px;background-size:cover;background-position:center;flex-shrink:0;border-radius:50%;}
@@ -685,6 +687,8 @@
     .support-card { padding:32px 22px; }
     .support-title { font-size:1.65rem; }
     .support-perks { grid-template-columns:1fr; }
+    .catalog-telegram .btn { width:100%; padding:12px 10px; font-size:0.85rem; letter-spacing:0.09em; }
+    .support-actions { gap:10px; }
     .btn-boosty, .btn-stars { width:100%; justify-content:center; letter-spacing:0.06em; font-size:0.95rem; padding:14px 16px; }
   }
 
@@ -1471,7 +1475,7 @@
 <button class="btn-plain" id="catalog-analytics-no" onclick="setCatalogAnalytics('no')">Не собирать</button>
 </div><div class="works-grid" id="works-grid"></div>
 
-      <div style="display:flex;gap:14px;flex-wrap:wrap;margin-top:32px"><a href="https://t.me/tarabarshinachina" class="btn" target="_blank" style="margin:0">Все переводы в Telegram →</a><a class="btn" onclick="showSection('support')" style="margin:0;border-color:var(--gold);color:var(--gold)">Читать раньше всех ✦</a></div>
+      <div class="catalog-telegram"><a href="https://t.me/tarabarshinachina" class="btn" target="_blank" rel="noopener noreferrer">Все переводы в Telegram →</a></div>
     </div>
   </section>
 
@@ -1489,9 +1493,8 @@
       </ul>
       <div class="support-actions">
         <a href="https://boosty.to/tarabarshinachina" target="_blank" class="btn-boosty"><span class="svc-ico sm ico-boosty" style="border-radius:5px"></span> Подписка на Boosty</a>
-        <a href="https://t.me/+aiqhiGzleiY0NDQy" target="_blank" class="btn-stars"><span class="svc-ico sm ico-stars"></span> Звёздами в Telegram</a>
+        <a href="https://t.me/+aiqhiGzleiY0NDQy" target="_blank" rel="noopener noreferrer" class="btn-stars"><span class="svc-ico sm ico-stars"></span> Ранний доступ в Telegram</a>
       </div>
-      <div class="support-note">Уже подписаны? Доступ к каналу у вас есть — <a href="https://t.me/+aiqhiGzleiY0NDQy" target="_blank" style="color:var(--red)">открыть «Ранний доступ»</a>.</div>
     </div>
   </div>
 

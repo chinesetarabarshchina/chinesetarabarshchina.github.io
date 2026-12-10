@@ -2103,7 +2103,7 @@ function jsq(v){ return esc(String(v==null?'':v).replace(/\\/g,'\\\\').replace(/
 // безопасный адрес картинки: только https и data:image
 function safeImg(u){ u=String(u||''); return /^(https:\/\/|data:image\/(png|jpe?g|gif|webp);base64,)/i.test(u)?esc(u):''; }
 function esc(s){return String(s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;');}
-function showMsg(el,txt,type){if(!el)return;el.innerHTML='<div class="msg '+type+'">'+txt+'</div>';if(type!=='error'){setTimeout(()=>{if(el)el.innerHTML=''},5000);}}
+function showMsg(el,txt,type){if(!el)return;const d=document.createElement('div');d.className='msg '+(['error','success'].includes(type)?type:'');d.textContent=String(txt??'');el.replaceChildren(d);if(type!=='error'){setTimeout(()=>{if(d.parentNode===el)d.remove();},5000);}}
 function getData(k,d){return(k in _cache)?_cache[k]:d;}
 
 // ═══ ГАРАНТИЯ СЕССИИ перед запросами к БД ════════════════════
@@ -2425,7 +2425,7 @@ async function googleLogin(){
     if(error) throw error;
   }catch(e){
     const m=document.getElementById('login-msg');
-    if(m) showMsg(m,'Не удалось войти через Google: '+esc(e.message||String(e)),'error');
+    if(m) showMsg(m,'Не удалось войти через Google: '+(e.message||String(e)),'error');
   }
 }
 (async function(){
@@ -2648,7 +2648,7 @@ function renderProfile(){
   document.getElementById('profile-nickname').value=currentUser.nickname||'';
   document.getElementById('profile-password').value='';
   const big=document.getElementById('profile-avatar-big');
-  big.innerHTML=safeImg(currentUser.avatar)?'<img src="'+safeImg(currentUser.avatar)+'">':(currentUser.nickname||currentUser.email)[0].toUpperCase();
+  big.innerHTML=safeImg(currentUser.avatar)?'<img src="'+safeImg(currentUser.avatar)+'">':esc((currentUser.nickname||currentUser.email||'?')[0].toUpperCase());
 }
 async function saveProfile(){
   const nick=document.getElementById('profile-nickname').value.trim();
@@ -3068,7 +3068,7 @@ async function submitTypo(){
     user_uid:currentUser?currentUser.uid:null, nickname:currentUser?(currentUser.nickname||currentUser.email):'Гость'
   });
   if(btn) btn.disabled=false;
-  if(error){ showMsg(msg,'Ошибка: '+esc(error.message),'error'); return; }
+  if(error){ showMsg(msg,'Ошибка: '+error.message,'error'); return; }
   showMsg(msg,'Спасибо! Сообщение отправлено.','success');
   _typoText=''; try{window.getSelection().removeAllRanges();}catch(_){}
   setTimeout(closeTypoModal,1200);
@@ -3503,7 +3503,7 @@ function renderNav(){
     hm=tbm+'<button class="btn-auth" onclick="openAuthModal(\'login\');closeBurger()">Войти</button>'+
       '<button class="btn-auth primary" onclick="openAuthModal(\'register\');closeBurger()">Рег.</button>';
   } else {
-    const av=safeImg(currentUser.avatar)?'<img src="'+safeImg(currentUser.avatar)+'">':(currentUser.nickname||currentUser.email)[0].toUpperCase();
+    const av=safeImg(currentUser.avatar)?'<img src="'+safeImg(currentUser.avatar)+'">':esc((currentUser.nickname||currentUser.email||'?')[0].toUpperCase());
     const adm=currentUser.role==='admin'?'<button class="btn-auth gold-btn" onclick="showPage(\'admin\');initAdminPage()">Админ</button>':'';
     const bell='<button class="btn-auth" onclick="openNotifModal()" style="position:relative;font-size:1.1rem;padding:7px 12px;" title="Уведомления">🔔<span id="notif-badge" style="display:none;position:absolute;top:2px;right:2px;background:var(--red);color:#fff;font-size:0.6rem;border-radius:50%;width:14px;height:14px;line-height:14px;text-align:center"></span></button>';
     const stats='<button class="btn-auth" onclick="openStatsModal()" style="font-size:1.1rem;padding:7px 12px;" title="Статистика">📊</button>';
@@ -3579,7 +3579,7 @@ function renderComments(bookId,chapId){
       '<div class="comment-reply-quote"><div class="rq-author">↩ '+esc(c.reply_to_nickname)+'</div><div>'+esc((c.reply_to_text||'').slice(0,80))+((c.reply_to_text||'').length>80?'…':'')+'</div></div>':'';
     const canDel=isAdmin||(currentUser&&currentUser.uid===c.uid);
     const replyBtn=currentUser?'<button class="comment-reply-btn" onclick="startReply(\''+jsq(key)+'\',\''+jsq(c.id)+'\',\''+jsq(encodeURIComponent(c.nickname||''))+'\',\''+jsq(encodeURIComponent((c.text||'').slice(0,80)))+'\',\''+jsq(c.uid||'')+'\')">↩ Ответить</button>':'';
-    return '<div class="comment" id="com-'+c.id+'">'+
+    return '<div class="comment" id="com-'+esc(c.id)+'">'+
       '<div class="comment-avatar">'+(comAvatar?'<img src="'+safeImg(comAvatar)+'">':esc((c.nickname||'?')[0]))+'</div>'+
       '<div class="comment-body"><div class="comment-meta">'+
         '<span class="comment-author'+(isComAdmin?' comment-author-admin':'')+'">' +esc(c.nickname||'Аноним')+'</span>'+
@@ -3780,7 +3780,7 @@ async function saveEditText(s){
   if(error){
     console.error('saveEditText error:', error);
     const missing=/about_genres/i.test(String(error.message||'')+String(error.details||''));
-    if(msgEl) showMsg(msgEl, missing?'Для жанров нужно один раз добавить колонку в базе (SQL из инструкции).':'Ошибка сохранения: '+esc(error.message),'error');
+    if(msgEl) showMsg(msgEl, missing?'Для жанров нужно один раз добавить колонку в базе (SQL из инструкции).':'Ошибка сохранения: '+error.message,'error');
     return;
   }
   try{ const sc=JSON.parse(localStorage.getItem('_siteCache')||'{}'); Object.keys(updates).forEach(k=>sc[k]=updates[k]); localStorage.setItem('_siteCache',JSON.stringify(sc)); }catch(_){}
@@ -4339,7 +4339,7 @@ async function renderAdminComments(){
   const list=document.getElementById('admin-comments-list');
   if(!allComs||!allComs.length){
     list.innerHTML=comErr
-      ?'<p style="color:var(--red)">Ошибка загрузки: '+comErr.message+'</p>'
+      ?'<p style="color:var(--red)">Ошибка загрузки: '+esc(comErr.message)+'</p>'
       :'<p style="color:var(--muted)">Комментариев нет.</p>';
     return;
   }
@@ -4377,7 +4377,7 @@ async function renderAdminUsers(){
   const countEl=document.getElementById('admin-users-count');
   if(!users||!users.length){
     list.innerHTML=usrErr
-      ?'<p style="color:var(--red)">Ошибка: '+usrErr.message+'. Нужны RLS политики для таблицы users.</p>'
+      ?'<p style="color:var(--red)">Ошибка: '+esc(usrErr.message)+'. Нужны RLS политики для таблицы users.</p>'
       :'<p style="color:var(--muted)">Нет пользователей.</p>';
     if(countEl)countEl.textContent='';
     return;
@@ -4441,7 +4441,7 @@ async function renderForumThreads(){
         '<div class="forum-thread-title">'+esc(t.title||'')+'</div>'+
         '<div class="forum-thread-sub"><span>'+esc(t.author_name||'')+'</span><span>'+esc(t.date||'')+'</span></div>'+
       '</div>'+
-      '<div class="forum-thread-count">💬 '+(t.post_count||1)+'</div>'+
+      '<div class="forum-thread-count">💬 '+(Math.max(0,Number(t.post_count)||0))+'</div>'+
     '</div>';
     list.appendChild(threadEl);
   });
@@ -4476,10 +4476,10 @@ async function loadForumThread(threadId){
     posts.forEach(p => {
       const av = p.author_avatar ? '<img src="'+safeImg(p.author_avatar)+'">' : esc((p.author_name||'?')[0]);
       const canDel = isAdmin || (currentUser && currentUser.uid === p.author_uid);
-      const media = p.media||[];
+      const media = Array.isArray(p.media)?p.media.filter(m=>m&&typeof m==='object'):[];
       let mediaHtml='';
       if(media.length) mediaHtml='<div class="forum-post-media">'+media.map(m=>m.type==='image'&&safeImg(m.url)?'<img src="'+safeImg(m.url)+'" style="max-width:100%;max-height:280px;object-fit:contain;border:1px solid var(--divider)">':'<span>📄 '+esc(m.name||'Файл')+'</span>').join('')+'</div>';
-      html += '<div class="forum-post" id="fp-'+p.id+'">'+
+      html += '<div class="forum-post" id="fp-'+esc(p.id)+'">'+
         '<div class="forum-post-avatar">'+av+'</div>'+
         '<div class="forum-post-body">'+
           '<div class="forum-post-meta">'+
@@ -4508,7 +4508,7 @@ function renderForumCompose(el, threadId){
     '<textarea id="forum-reply-inp" placeholder="Написать сообщение..."></textarea>'+
     '<div id="forum-reply-attach-preview" class="forum-attach-preview"></div>'+
     '<div class="forum-compose-actions">'+
-      '<button class="btn-plain filled" onclick="submitForumPost(\''+threadId+'\')">Отправить</button>'+
+      '<button class="btn-plain filled" onclick="submitForumPost(\''+jsq(threadId)+'\')">Отправить</button>'+
       '<label class="forum-attach-btn" style="cursor:pointer">📎 Прикрепить<input type="file" id="forum-reply-file-inp" multiple accept="image/*" style="display:none" onchange="forumPreviewAttach(\'reply\',event)"></label>'+
     '</div></div>';
 }
@@ -4658,9 +4658,7 @@ async function submitForumPost(threadId){
       const {error:ep2}=await sb.from('forum_posts').insert(minPost);
       if(ep2){_alert('Ошибка: '+ep2.message);return;}
     }
-    // Обновляем post_count
-    const {data:cur}=await sb.from('forum_threads').select('post_count').eq('id',threadId).maybeSingle();
-    await sb.from('forum_threads').update({last_at:Date.now(),post_count:(cur&&cur.post_count?cur.post_count:1)+1}).eq('id',threadId);
+    // Счётчик и время активности вычисляются триггером в базе.
     if(inp)inp.value='';
     const pr=document.getElementById('forum-reply-attach-preview');if(pr)pr.innerHTML='';
   }catch(e){
@@ -4850,9 +4848,10 @@ async function renderReactions(chapterId){
   wrap.innerHTML='<span style="font-size:0.8rem;color:var(--muted)">Загрузка реакций…</span>';
   const {data,error}=await sb.from('reactions').select('emoji,user_uid').eq('chapter_id',String(chapterId));
   if(error){ wrap.innerHTML=''; return; }
-  const counts={};
+  const counts=Object.create(null);
   const mine=new Set();
   (data||[]).forEach(r=>{
+    if(!REACTION_EMOJIS.includes(r.emoji))return;
     counts[r.emoji]=(counts[r.emoji]||0)+1;
     if(currentUser && String(r.user_uid)===String(currentUser.uid)) mine.add(r.emoji);
   });

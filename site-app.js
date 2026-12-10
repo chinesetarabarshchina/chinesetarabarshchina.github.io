@@ -519,7 +519,7 @@ async function logout(){
 // Слушаем изменения сессии
 sb.auth.onAuthStateChange((event, session) => {
   _liveAccessToken=session||null;
-  setTimeout(()=>dmAuthChanged(session?.user?.id||''),0);
+  setTimeout(()=>dmAuthChanged(dmIdentity()),0);
   // ВАЖНО: никаких await к Supabase прямо в колбэке — иначе вход/выход зависают навсегда
   setTimeout(()=>{ handleAuthChange(event, session).catch(e=>console.error('auth handler:',e)); }, 0);
 });
@@ -3358,7 +3358,7 @@ async function reviewTranslatorDraft(d){
 }
 
 /* Private messaging. No message bodies or guest credentials in the catalog cache. */
-const dmState={epoch:0,account:'',thread:null,rows:[],messages:new Map(),listSeq:0,readSeq:0,contactsSeq:0,busy:false,listBusy:false,readBusy:false,older:false,offset:0,admin:false,translator:false,retry:null,guest:null,badgeBusy:false};
+const dmState={epoch:0,account:'',thread:null,rows:[],messages:new Map(),listSeq:0,readSeq:0,contactsSeq:0,busy:false,listBusy:false,readBusy:false,older:false,offset:0,admin:false,translator:false,retry:null,guest:null,badgeBusy:false,lastBadgeAt:0};
 const dmEl=id=>document.getElementById(id);
 function dmNode(tag,text,cls){const node=document.createElement(tag);if(cls)node.className=cls;if(text!=null)node.textContent=String(text);return node;}
 function dmButton(text,fn,cls='btn-plain'){const b=dmNode('button',text,cls);b.type='button';b.onclick=fn;return b;}
@@ -3410,14 +3410,14 @@ function dmSetBadge(n){
  const count=Math.max(0,Number(n)||0);
  document.querySelectorAll('[data-dm-count]').forEach(x=>{x.hidden=!count;x.textContent=count>99?'99+':String(count);x.setAttribute('aria-label',count+' непрочитанных сообщений');});
 }
-async function dmUpdateBadge(){
- if(document.hidden||dmState.badgeBusy||(!dmIdentity()&&!dmGuestKey()))return;
- const identity=dmIdentity(),key=dmState.guest;dmState.badgeBusy=true;
+async function dmUpdateBadge(force=true){
+ if(document.hidden||dmState.badgeBusy||(!dmIdentity()&&!dmGuestKey())||(!force&&Date.now()-dmState.lastBadgeAt<60000))return;
+ const identity=dmIdentity(),key=dmState.guest;dmState.badgeBusy=true;dmState.lastBadgeAt=Date.now();
  try{const d=await dmRpc('unread');if(identity===dmIdentity()&&(identity||key===dmState.guest))dmSetBadge(d?.unread);}
  catch(_){if(identity===dmIdentity())dmSetBadge(0);}finally{dmState.badgeBusy=false;}
 }
 function dmAuthChanged(account){
- if(dmState.account!==account){closePrivateChat();dmState.account=account;dmSetBadge(0);}
+ if(dmState.account!==account){closePrivateChat();dmState.account=account;dmState.lastBadgeAt=0;dmSetBadge(0);}
  dmUpdateBadge();
 }
 function dmResetConversation(){
@@ -3433,7 +3433,7 @@ function closePrivateChat(){
  modal.classList.remove('active');++dmState.epoch;++dmState.listSeq;dmState.busy=false;dmState.listBusy=false;dmState.rows=[];dmState.admin=false;dmState.translator=false;
  dmResetConversation();dmEl('dm-list').replaceChildren();dmEl('dm-notice').textContent='';dmEl('dm-contact-search').value='';
  dmEl('dm-support').hidden=true;dmEl('dm-contacts-btn').hidden=true;dmEl('dm-more-threads').hidden=true;dmEl('dm-forget').hidden=true;
- dmEl('dm-send').disabled=false;
+ dmEl('dm-send').disabled=false;dmEl('dm-support').disabled=false;dmEl('dm-contacts-btn').disabled=false;
 }
 async function openPrivateChat(){
  if(dmVisible())return;
@@ -3474,7 +3474,7 @@ async function dmLoadList(reset=true,more=false){
   dmEl('dm-support').hidden=dmState.admin||dmState.rows.some(x=>x.kind==='support');
   dmEl('dm-contacts-btn').hidden=!(dmState.admin||dmState.translator);
   dmEl('dm-more-threads').hidden=rows.length<50;
-  if(dmState.thread){const fresh=dmState.rows.find(x=>x.id===dmState.thread.id);if(fresh)dmState.thread=fresh;}
+  if(dmState.thread){const fresh=dmState.rows.find(x=>x.id===dmState.thread.id);if(fresh){dmState.thread=fresh;dmEl('dm-chat-title').textContent=fresh.title||'Диалог';}}
   dmRenderList();dmUpdateBadge();
  }catch(e){if(dmValid(epoch,account)&&seq===dmState.listSeq){dmNotice(dmError(e));if(!dmState.rows.length)dmEl('dm-list').replaceChildren(dmNode('p','Не удалось загрузить диалоги. Нажмите «Обновить».'));}}
  finally{if(seq===dmState.listSeq)dmState.listBusy=false;}
@@ -3597,7 +3597,7 @@ function dmForgetGuest(){
 document.addEventListener('keydown',e=>{if(e.key==='Escape'&&dmVisible()){e.stopPropagation();closePrivateChat();}});
 onSiteDomReady(()=>{
  dmState.account=dmIdentity();dmUpdateBadge();
- setInterval(()=>{if(document.hidden)return;if(dmVisible()){if(!dmState.busy){dmLoadList(true);if(dmState.thread)dmRead();}}else dmUpdateBadge();},15000);
+ setInterval(()=>{if(document.hidden)return;if(dmVisible()){if(!dmState.busy){if(dmState.offset<=50)dmLoadList(true);if(dmState.thread)dmRead();}}else dmUpdateBadge(false);},15000);
  document.addEventListener('visibilitychange',()=>{if(!document.hidden){if(dmVisible()){dmLoadList(true);if(dmState.thread)dmRead();}else dmUpdateBadge();}});
 });
 window.__siteAppReady=true;

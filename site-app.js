@@ -1448,7 +1448,7 @@ async function _openChapterInner(bookId,chapIdx){
   const rt=document.getElementById('ch-readtime');
   if(rt) rt.textContent=' · ≈ '+Math.max(1,Math.round(words/180))+' мин чтения';
   _posChapter={bookId:bookId,chId:String(ch.id),total:paras.length};
-  setTimeout(()=>restoreReadPos(bookId,ch.id),60);
+  setTimeout(()=>{if(_posChapter?.chId===String(ch.id)&&_posChapter?.bookId===bookId)restoreReadPos(bookId,ch.id);},60);
 
   const nav=document.getElementById('chapter-nav');
   const previewEnd=!isAdmin&&!isBookUnlocked(bookId)&&isFreePreviewChapter(bookId,chapIdx)&&firstLockedChapter(bookId)===chapIdx+1;
@@ -1458,14 +1458,14 @@ async function _openChapterInner(bookId,chapIdx){
     (chapIdx<chs.length-1?'<button class="btn-plain filled" onclick="openChapter('+bookId+','+(chapIdx+1)+')">Следующая →</button>':''));
 
   const key=bookId+'_'+ch.id;
-  loadCommentsForChapter(key, bookId, ch.id);
-  renderReactions(String(ch.id));
+  document.getElementById('chapter-comments').replaceChildren();document.getElementById('chapter-reactions').replaceChildren();
   const chPage=document.getElementById('page-chapter');
   if(!chPage||!chPage.classList.contains('active')){
     _navStack.push({type:'book',bookId});
   }
   try{history.pushState({page:'chapter',bookId,chapIdx},'',chapterUrl(bookId,ch.id));}catch(_){}
   showPageRaw('chapter');
+  loadCommentsForChapter(key,bookId,ch.id);renderReactions(String(ch.id));
 }
 
 // ═══ НАВИГАЦИЯ ════════════════════════════════
@@ -1490,8 +1490,10 @@ function saveReadPosThrottled(){
   if(_posRestoring||!_posChapter) return;
   const pg=document.getElementById('page-chapter'); if(!pg||!pg.classList.contains('active')) return;
   clearTimeout(_posTimer);
+  const position=_posChapter,uidAtScroll=currentUser?.uid||null;
   _posTimer=setTimeout(()=>{
-    const {bookId,chId,total}=_posChapter;
+    if(_posChapter!==position||(currentUser?.uid||null)!==uidAtScroll)return;
+    const {bookId,chId,total}=position;
     let p=currentParaIdx();
     if(total && p>=total-2) p=0; // дочитал до конца — место не храним
     const entry={ch:chId,p:p,t:Date.now()};
@@ -1500,7 +1502,8 @@ function saveReadPosThrottled(){
     if(currentUser){
       const rp=getRP(); rp['pos_'+bookId]=entry; _cache['rp']=rp;
       clearTimeout(_posDbTimer);
-      _posDbTimer=setTimeout(()=>{ sb.from('users').update({read_progress:getRP()}).eq('id',currentUser.uid).then(()=>{}); },8000);
+      const uid=currentUser.uid,snapshot=JSON.parse(JSON.stringify(rp));
+      _posDbTimer=setTimeout(()=>{if(currentUser?.uid===uid)sb.from('users').update({read_progress:snapshot}).eq('id',uid).then(()=>{}).catch(()=>{});},8000);
     }
   },400);
 }
@@ -1537,7 +1540,8 @@ function updateReadProgress(){
   bar.style.display='block'; bar.style.width=pct+'%';
 }
 function showPageRaw(name){
-  if(name!=='chapter')++_chapterRequest;
+  if(name!=='chapter'){++_chapterRequest;++_commentsLoadId;++_reactionLoadId;_reactChapterId=null;_posChapter=null;clearTimeout(_posTimer);}
+  if(name!=='forum-thread'){++_forumLoadId;unsubForumPosts();_currentThreadId=null;_forumAttachFiles.reply=[];}
   if(name!=='profile'){resetAdminMfaSetup();const w=document.getElementById('translator-workspace');if(w){w.hidden=true;w.replaceChildren();}}
   if(name!=='admin')clearExtendedAdmin();
   if(name!=='chapter'){ const t=document.getElementById('typo-btn'); if(t)t.style.display='none'; }
@@ -1683,7 +1687,9 @@ function renderBlogPosts(){
 let _replyTo=null;
 let _commentsChannel=null;
 
+function isCurrentCommentChapter(bookId,chapId){return String(currentBookId)===String(bookId)&&String(getChapters(bookId)[currentChapIdx]?.id)===String(chapId)&&document.getElementById('page-chapter')?.classList.contains('active');}
 function renderComments(bookId,chapId){
+  if(!isCurrentCommentChapter(bookId,chapId))return;
   const key=bookId+'_'+chapId;
   const isAdmin=currentUser&&currentUser.role==='admin';
   const wrap=document.getElementById('chapter-comments');
@@ -1732,7 +1738,7 @@ async function loadCommentsForChapter(key, bookId, chapId){
   // Защита от гонки: если функция вызвана повторно до завершения запроса
   const myLoadId = ++_commentsLoadId;
   const {data} = await sb.from('comments').select('*').eq('chapter_key',key).order('created_at');
-  if(myLoadId !== _commentsLoadId) return; // устаревший вызов — выходим
+  if(myLoadId !== _commentsLoadId||!isCurrentCommentChapter(bookId,chapId)) return; // устаревший вызов — выходим
   _cache['comments'][key] = data||[];
   renderComments(bookId, chapId);
   // Realtime — уникальное имя канала с timestamp чтобы избежать AbortError
@@ -1744,6 +1750,7 @@ async function loadCommentsForChapter(key, bookId, chapId){
           _commentsRealtimeBusy = true;
           try{
             const {data:fresh}=await sb.from('comments').select('*').eq('chapter_key',key).order('created_at');
+            if(myLoadId!==_commentsLoadId||!isCurrentCommentChapter(bookId,chapId))return;
             _cache['comments'][key]=fresh||[];
             renderComments(bookId,chapId);
           }finally{
@@ -1819,8 +1826,8 @@ async function postComment(key){
 }
 async function deleteComment(key,cid){
   const sep=key.indexOf('_'),bid=key.slice(0,sep),chid=key.slice(sep+1);
-  const {error}=await sb.from('comments').delete().eq('id',cid);
-  if(error){console.error('deleteComment error:',error.message);return;}
+  const {data:deleted,error}=await sb.from('comments').delete().eq('id',cid).select('id');
+  if(error||!deleted?.length){_alert('Комментарий не удалён: '+(error?.message||'нет подтверждения сервера'));return;}
   if(!_cache['comments'])_cache['comments']={};
   const {data:fresh}=await sb.from('comments').select('*').eq('chapter_key',key).order('created_at');
   _cache['comments'][key]=fresh||[];
@@ -2547,7 +2554,7 @@ async function toggleBan(uid,isBanned){
 // ═══ ФОРУМ ══════════════════════════════════════
 let _currentThreadId = null;
 let _forumAttachFiles = { new: [], reply: [] };
-let _forumChannel = null;
+let _forumChannel = null,_forumLoadId=0;
 
 function unsubForumThreads(){}
 function unsubForumPosts(){
@@ -2590,6 +2597,8 @@ async function renderForumThreads(){
 
 function openForumThread(threadId){
   _currentThreadId = threadId;
+  _forumAttachFiles.reply=[];
+  document.getElementById('forum-thread-compose').replaceChildren();
   _navStack.push({ type: 'forum' });
   try{history.pushState({page:'forum-thread',threadId},'');}catch(_){}
   showPageRaw('forum-thread');
@@ -2598,19 +2607,24 @@ function openForumThread(threadId){
 
 async function loadForumThread(threadId){
   unsubForumPosts();
+  const seq=++_forumLoadId;
+  const active=()=>seq===_forumLoadId&&_currentThreadId===threadId&&document.getElementById('page-forum-thread').classList.contains('active');
   const header = document.getElementById('forum-thread-header');
   const postsEl = document.getElementById('forum-thread-posts');
   const composeEl = document.getElementById('forum-thread-compose');
   header.innerHTML = '<button class="btn-plain" onclick="goBack()" style="margin-bottom:16px">← К форуму</button><div id="forum-thread-title-display" style="font-family:\'Playfair Display\',serif;font-size:1.4rem;color:var(--ink);margin-bottom:20px"></div>';
   postsEl.innerHTML = '<p style="color:var(--muted)">Загрузка...</p>';
 
-  const {data:t} = await sb.from('forum_threads').select('title').eq('id',threadId).maybeSingle();
+  const {data:t,error:threadError} = await sb.from('forum_threads').select('title').eq('id',threadId).maybeSingle();
+  if(!active())return;
+  if(threadError||!t){postsEl.textContent='Не удалось открыть тему.';composeEl.replaceChildren();return;}
   const titleEl = document.getElementById('forum-thread-title-display');
   if(titleEl && t) titleEl.textContent = t.title||'';
 
   async function loadPosts(){
     const {data:posts, error:postsErr} = await sb.from('forum_posts').select('*').eq('thread_id',threadId).order('created_at');
-    if(postsErr) console.error('loadPosts error:',postsErr.message);
+    if(!active())return;
+    if(postsErr){postsEl.textContent='Ошибка загрузки сообщений. Обновите тему.';return;}
     if(!posts||!posts.length){ postsEl.innerHTML='<p style="color:var(--muted)">Сообщений нет.</p>'; renderForumCompose(composeEl,threadId); return; }
     const isAdmin = currentUser && currentUser.role === 'admin';
     let html = '';
@@ -2634,9 +2648,10 @@ async function loadForumThread(threadId){
         '</div></div>';
     });
     postsEl.innerHTML = html;
-    renderForumCompose(composeEl, threadId);
+    if(!composeEl.querySelector('#forum-reply-inp'))renderForumCompose(composeEl,threadId);
   }
   await loadPosts();
+  if(!active())return;
   // Realtime
   _forumChannel = sb.channel('forum-'+threadId)
     .on('postgres_changes',{event:'*',schema:'public',table:'forum_posts',filter:'thread_id=eq.'+threadId},
@@ -2676,23 +2691,23 @@ const MAX_FILE_MB=5;
 // Конвертация файла в base64 dataURL
 function _fileToB64(file){return new Promise((res,rej)=>{const r=new FileReader();r.onload=()=>res(r.result);r.onerror=rej;r.readAsDataURL(file);});}
 async function uploadForumFiles(slot){
-  const files=_forumAttachFiles[slot]||[];
-  _forumAttachFiles[slot]=[];
+  const files=(_forumAttachFiles[slot]||[]).slice();
+  const uid=currentUser?.uid;if(!uid)throw new Error('Войдите в аккаунт');
   if(!files.length) return [];
   const media=[];
   for(const f of files){
-    if(f.size>MAX_FILE_MB*1024*1024){_alert('Файл «'+f.name+'» больше '+MAX_FILE_MB+' МБ, пропущен.');continue;}
+    if(f.size>MAX_FILE_MB*1024*1024)throw new Error('Файл «'+f.name+'» больше '+MAX_FILE_MB+' МБ.');
+    if(!/^image\/(jpeg|png|webp|gif)$/.test(f.type))throw new Error('Поддерживаются JPEG, PNG, WebP и GIF.');
     try{
       let blob=f;
-      if(f.type.startsWith('image/')){
-        try{blob=await compressImage(f,1200);}catch(_){blob=f;}
-      }
+      if(f.type!=='image/gif'){blob=await compressImage(f,1200);}
+      if(currentUser?.uid!==uid)throw new Error('Аккаунт изменился');
       // Пробуем Storage с таймаутом 8 секунд
       let uploaded=false;
       try{
-        const ext=(f.name.split('.').pop()||'bin').toLowerCase();
-        const path='forum/'+(currentUser?currentUser.uid:'anon')+'/'+Date.now()+'-'+Math.random().toString(36).slice(2,7)+'.'+ext;
-        const uploadPromise=sb.storage.from('forum').upload(path,blob,{upsert:false,contentType:f.type||'application/octet-stream'});
+        const ext=blob.type==='image/gif'?'gif':'jpg';
+        const path='forum/'+uid+'/'+Date.now()+'-'+Math.random().toString(36).slice(2,7)+'.'+ext;
+        const uploadPromise=sb.storage.from('forum').upload(path,blob,{upsert:false,contentType:blob.type||'image/jpeg'});
         const timeout=new Promise((_,rej)=>setTimeout(()=>rej(new Error('timeout')),8000));
         const {error:upErr}=await Promise.race([uploadPromise,timeout]);
         if(!upErr){
@@ -2702,8 +2717,8 @@ async function uploadForumFiles(slot){
         }
       }catch(_){}
       // Fallback: base64 (всегда работает, любой размер до MAX_FILE_MB)
-      if(!uploaded){ _alert('Не удалось загрузить «'+f.name+'». Попробуйте позже.'); }
-    }catch(e){console.error('uploadForumFiles error:',e.message);}
+      if(!uploaded)throw new Error('Не удалось загрузить «'+f.name+'». Попробуйте позже.');
+    }catch(e){throw e;}
   }
   return media;
 }
@@ -2726,52 +2741,19 @@ async function submitNewThread(){
   if(btn){btn.disabled=true;btn.textContent='Создание...';}
   showMsg(msg,'','');
   try{
+    const uid=currentUser.uid;
     const media=await uploadForumFiles('new');
+    if(currentUser?.uid!==uid)throw new Error('Аккаунт изменился');
     const date=moscowDateLabel();
     const tid=crypto.randomUUID?crypto.randomUUID():'ft'+Date.now()+'-'+Math.random().toString(36).slice(2,8);
     const pid=crypto.randomUUID?crypto.randomUUID():'fp'+Date.now()+'-'+Math.random().toString(36).slice(2,8);
 
-    // Шаг 1: пробуем вставить тему с полными данными
-    let newThread=null;
-    const fullThread={id:tid,title,author_uid:currentUser.uid,author_name:currentUser.nickname||currentUser.email,author_avatar:currentUser.avatar||null,is_admin:currentUser.role==='admin',date,last_at:Date.now(),post_count:1};
-    const {data:d1,error:e1}=await sb.from('forum_threads').insert(fullThread).select().maybeSingle();
-    if(e1){
-      console.error('forum_threads full insert error:',e1.message);
-      showMsg(msg,'⏳ Пробуем упрощённую вставку...','');
-      // Шаг 2: вставка только базовых колонок
-      const minThread={id:tid,title,date,last_at:Date.now(),post_count:1};
-      const {data:d2,error:e2}=await sb.from('forum_threads').insert(minThread).select().maybeSingle();
-      if(e2){
-        console.error('forum_threads min insert error:',e2.message);
-        showMsg(msg,'❌ Ошибка: '+e2.message,'error');
-        return;
-      }
-      newThread=d2;
-    } else {
-      newThread=d1;
-    }
-    if(!newThread||!newThread.id){
-      showMsg(msg,'❌ Тема не создана — нет ответа от сервера','error');
-      return;
-    }
-
-    // Шаг 2: вставляем первый пост
-    const fullPost={id:pid,thread_id:newThread.id,text,media,author_uid:currentUser.uid,author_name:currentUser.nickname||currentUser.email,author_avatar:currentUser.avatar||null,is_admin:currentUser.role==='admin',date};
-    const {error:ep1}=await sb.from('forum_posts').insert(fullPost);
-    if(ep1){
-      console.error('forum_posts full insert error:',ep1.message);
-      const minPost={id:pid,thread_id:newThread.id,text,date};
-      const {error:ep2}=await sb.from('forum_posts').insert(minPost);
-      if(ep2){
-        console.error('forum_posts min insert error:',ep2.message);
-        showMsg(msg,'❌ Ошибка поста: '+ep2.message,'error');
-        return;
-      }
-    }
-
+    const {data:threadId,error}=await sb.rpc('create_forum_topic',{p_id:tid,p_post_id:pid,p_title:title,p_body:text,p_media:media});
+    if(error||threadId!==tid){showMsg(msg,'Не удалось создать тему: '+(error?.message||'нет подтверждения сервера'),'error');return;}
+    _forumAttachFiles.new=[];
     closeNewThreadModal();
     renderForumThreads();
-    openForumThread(newThread.id);
+    openForumThread(threadId);
   }catch(e){
     console.error('submitNewThread exception:',e);
     showMsg(msg,'❌ Исключение: '+e.message,'error');
@@ -2788,20 +2770,19 @@ async function submitForumPost(threadId){
   const btn=document.querySelector('#forum-thread-compose .btn-plain.filled');
   if(btn){btn.disabled=true;btn.textContent='Отправка...';}
   try{
+    const uid=currentUser.uid;
     const media=await uploadForumFiles('reply');
+    if(currentUser?.uid!==uid||_currentThreadId!==threadId)throw new Error('Диалог изменился');
     const date=moscowDateLabel();
     const pid=crypto.randomUUID?crypto.randomUUID():'fp'+Date.now()+'-'+Math.random().toString(36).slice(2,8);
     const fullPost={id:pid,thread_id:threadId,text,media,author_uid:currentUser.uid,author_name:currentUser.nickname||currentUser.email,author_avatar:currentUser.avatar||null,is_admin:currentUser.role==='admin',date};
     const {error:ep1}=await sb.from('forum_posts').insert(fullPost);
-    if(ep1){
-      console.error('forum_posts insert error:',ep1.message);
-      const minPost={id:pid,thread_id:threadId,text,date};
-      const {error:ep2}=await sb.from('forum_posts').insert(minPost);
-      if(ep2){_alert('Ошибка: '+ep2.message);return;}
-    }
+    if(ep1){_alert('Ошибка: '+ep1.message);return;}
+    _forumAttachFiles.reply=[];
     // Счётчик и время активности вычисляются триггером в базе.
     if(inp)inp.value='';
     const pr=document.getElementById('forum-reply-attach-preview');if(pr)pr.innerHTML='';
+    if(_currentThreadId===threadId)await loadForumThread(threadId);
   }catch(e){
     console.error('submitForumPost exception:',e);
     _alert('Ошибка: '+e.message);
@@ -2813,8 +2794,9 @@ async function submitForumPost(threadId){
 async function deleteForumPost(postId){
   _confirmAsync('Удалить сообщение?', async ok=>{
     if(!ok) return;
-    await sb.from('forum_posts').delete().eq('id',postId);
-    if(_currentThreadId) loadForumThread(_currentThreadId);
+    const {data,error}=await sb.from('forum_posts').delete().eq('id',postId).select('id');
+    if(error||!data?.length){_alert('Сообщение не удалено.');return;}
+    if(_currentThreadId)loadForumThread(_currentThreadId);
   });
 }
 
@@ -2982,13 +2964,16 @@ document.addEventListener('click',e=>{
 // ═══ РЕАКЦИИ ═════════════════════════════════════
 const REACTION_EMOJIS=['❤️','🔥','😭','😂','😮'];
 let _reactChapterId=null;
+let _reactionLoadId=0,_reactionBusy=false;
 async function renderReactions(chapterId){
   _reactChapterId=String(chapterId);
+  const seq=++_reactionLoadId;
   const wrap=document.getElementById('chapter-reactions');
   if(!wrap) return;
   wrap.innerHTML='<span style="font-size:0.8rem;color:var(--muted)">Загрузка реакций…</span>';
   const {data,error}=await sb.from('reactions').select('emoji,user_uid').eq('chapter_id',String(chapterId));
-  if(error){ wrap.innerHTML=''; return; }
+  if(seq!==_reactionLoadId||_reactChapterId!==String(chapterId)||!document.getElementById('page-chapter').classList.contains('active'))return;
+  if(error){wrap.textContent='Не удалось загрузить реакции.';return;}
   const counts=Object.create(null);
   const mine=new Set();
   (data||[]).forEach(r=>{
@@ -3005,12 +2990,15 @@ async function renderReactions(chapterId){
 }
 async function toggleReaction(emoji){
   if(!currentUser){openAuthModal('login');return;}
-  const cid=_reactChapterId; if(!cid)return;
-  const uid=String(currentUser.uid);
-  const {data:existing}=await sb.from('reactions').select('id').eq('chapter_id',cid).eq('user_uid',uid).eq('emoji',emoji).maybeSingle();
-  if(existing){ await sb.from('reactions').delete().eq('id',existing.id); }
-  else { await sb.from('reactions').insert({chapter_id:cid, user_uid:uid, emoji}); }
-  renderReactions(cid);
+  const cid=_reactChapterId;if(!cid||_reactionBusy||!REACTION_EMOJIS.includes(emoji))return;
+  const uid=String(currentUser.uid);_reactionBusy=true;
+  try{
+    const {data:existing,error}=await sb.from('reactions').select('id').eq('chapter_id',cid).eq('user_uid',uid).eq('emoji',emoji).maybeSingle();
+    if(error)throw error;if(currentUser?.uid!==uid)return;
+    const res=existing?await sb.from('reactions').delete().eq('id',existing.id):await sb.from('reactions').insert({chapter_id:cid,user_uid:uid,emoji});
+    if(res.error)throw res.error;
+    if(_reactChapterId===cid&&currentUser?.uid===uid)renderReactions(cid);
+  }catch(e){_alert('Не удалось сохранить реакцию: '+e.message);}finally{_reactionBusy=false;}
 }
 
 // ═══ СТАТИСТИКА ══════════════════════════════════
@@ -3108,12 +3096,13 @@ async function openNotifModal(){
   document.getElementById('notif-modal').classList.add('active');
   const body=document.getElementById('notif-body');
   body.innerHTML='<div style="color:var(--muted);padding:16px;text-align:center">Загрузка…</div>';
-  await loadNotifs();
   const uid=currentUser.uid;
+  await loadNotifs();
+  if(currentUser?.uid!==uid||!document.getElementById('notif-modal').classList.contains('active'))return;
   const maxDateTs=_notifs.reduce((mx,c)=>Math.max(mx,_parseDateRu(c.date)),0);
-  localStorage.setItem('notif_seen_'+uid, Date.now());
+  try{localStorage.setItem('notif_seen_'+uid, Date.now());
   if(maxDateTs) localStorage.setItem('notif_last_seen_ts_'+uid, maxDateTs);
-  localStorage.setItem('notif_rep_seen_'+uid, Date.now());
+  localStorage.setItem('notif_rep_seen_'+uid, Date.now());}catch(_){}
   const badge=document.getElementById('notif-badge'); if(badge)badge.style.display='none';
   const books=getData('books',[]);
   const close="document.getElementById('notif-modal').classList.remove('active');";

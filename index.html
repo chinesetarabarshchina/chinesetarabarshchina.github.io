@@ -650,6 +650,34 @@
   .catalog-telegram { margin-top:24px; display:flex; justify-content:flex-start; }
   .catalog-telegram .btn { margin:0; text-align:center; box-sizing:border-box; max-width:100%; }
   .support-actions > a { box-sizing:border-box; justify-content:center; text-align:center; }
+  [hidden] { display:none !important; }
+  .tg-action-row { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; max-width:540px; margin:0 auto; }
+  .tg-action-row > a { box-sizing:border-box; width:100%; min-width:0; display:flex; align-items:center; justify-content:center; gap:9px; min-height:50px; padding:12px 14px; margin:0; font-size:.95rem; letter-spacing:.06em; text-transform:none; text-align:center; line-height:1.3; border-radius:3px; }
+  .tg-action-row .btn-telegram { background:#229ED9; border:1px solid #229ED9; color:#fff; font-family:'EB Garamond',Georgia,serif; font-weight:500; text-decoration:none; transition:background .2s,transform .2s; }
+  .tg-action-row .btn-telegram:hover { background:#168ac2; }
+  .tg-action-row .btn-boosty { box-shadow:none; }
+  .catalog-telegram .btn { display:inline-flex; align-items:center; justify-content:center; gap:9px; }
+  .telegram-mark { width:22px; height:22px; display:inline-block; flex:0 0 22px; }
+  .analytics-choice { border:1px solid var(--divider); border-radius:3px; padding:12px 14px; margin:4px 0 20px; font-size:.85rem; color:var(--muted); line-height:1.45; }
+  .analytics-choice p { margin:0 0 10px; }
+  .analytics-actions { display:flex; flex-wrap:wrap; gap:8px; }
+  .analytics-actions .btn-plain { font-size:.83rem; letter-spacing:.04em; text-transform:none; padding:8px 13px; margin:0; }
+  .catalog-filters { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; margin:20px 0; align-items:end; }
+  .catalog-filters .form-group { margin:0; min-width:0; }
+  .catalog-filters input, .catalog-filters select { box-sizing:border-box; min-width:0; width:100%; }
+  .catalog-filter-reset { justify-self:start; margin:0; padding:9px 16px; }
+  .footer-links { flex-wrap:wrap; justify-content:center; max-width:100%; min-width:0; }
+  .footer-links a { overflow-wrap:anywhere; max-width:100%; }
+  .footer-links .sup-link { letter-spacing:0; }
+  @media (max-width:480px) {
+    .catalog-filters { gap:12px 10px; margin:16px 0; }
+    .catalog-filters .form-group:first-child { grid-column:1/-1; }
+    .catalog-filters .form-group input,.catalog-filters .form-group select { padding:9px 8px; font-size:.95rem; }
+    .catalog-filter-reset { justify-self:stretch; align-self:end; }
+    .tg-action-row { gap:9px; }
+    .tg-action-row > a { padding:11px 8px; min-height:46px; }
+    footer { padding-bottom:64px !important; }
+  }
 
   /* ══ ИКОНКИ СЕРВИСОВ ══ */
   .svc-ico{display:inline-block;width:32px;height:32px;background-size:cover;background-position:center;flex-shrink:0;border-radius:50%;}
@@ -1463,19 +1491,19 @@
       <h2>Переводы</h2>
       <p>Все работы выходят в моём <a href="https://t.me/tarabarshinachina" target="_blank" style="color:var(--red);text-decoration:none;border-bottom:1px solid var(--gold)">Telegram-канале</a> и здесь, на сайте. Нажми на карточку, чтобы узнать подробнее и начать читать.</p>
 
-      <div class="catalog-filters" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin:20px 0">
+      <div class="catalog-filters">
 <div class="form-group"><label for="catalog-query">Поиск</label><input id="catalog-query" placeholder="Название, автор…" oninput="renderWorksGrid()"></div>
 <div class="form-group"><label for="catalog-genre">Жанр</label><select id="catalog-genre" onchange="renderWorksGrid()"><option value="">Все жанры</option></select></div>
 <div class="form-group"><label for="catalog-translator">Переводчик</label><select id="catalog-translator" onchange="renderWorksGrid()"><option value="">Все переводчики</option></select></div>
 <div class="form-group"><label for="catalog-access">Доступ</label><select id="catalog-access" onchange="renderWorksGrid()"><option value="">Все работы</option><option value="free">Бесплатные</option><option value="preview">С бесплатным отрывком</option><option value="paid">Закрытые</option></select></div>
-<button class="btn-plain" onclick="resetCatalogFilters()" style="align-self:center">Сбросить</button>
-</div><div style="font-size:.85rem;color:var(--muted);margin:8px 0 16px;display:flex;flex-wrap:wrap;align-items:center;gap:8px">
-<span id="catalog-analytics-note">Статистика посещений — по выбору читателя.</span>
-<button class="btn-plain" id="catalog-analytics-yes" onclick="setCatalogAnalytics('yes')">Разрешить</button>
-<button class="btn-plain" id="catalog-analytics-no" onclick="setCatalogAnalytics('no')">Не собирать</button>
+<button class="btn-plain catalog-filter-reset" id="catalog-filter-reset" hidden onclick="resetCatalogFilters()">Сбросить фильтры</button>
+</div><div class="analytics-choice" id="catalog-analytics-panel" hidden>
+<p>Разрешить статистику чтения и посещений? Это необязательно и не влияет на доступ к переводам.</p>
+<div class="analytics-actions"><button type="button" class="btn-plain" onclick="setCatalogAnalytics('yes')">Разрешить</button>
+<button type="button" class="btn-plain" onclick="setCatalogAnalytics('no')">Не собирать</button></div>
 </div><div class="works-grid" id="works-grid"></div>
 
-      <div class="catalog-telegram"><a href="https://t.me/tarabarshinachina" class="btn" target="_blank" rel="noopener noreferrer">Все переводы в Telegram →</a></div>
+      <div class="catalog-telegram"><a href="https://t.me/tarabarshinachina" class="btn" target="_blank" rel="noopener noreferrer"><svg class="telegram-mark" viewBox="0 0 24 24" fill="none" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="11" fill="#229ED9"/><path fill="#fff" d="M5.2 11.6l13.1-5.1c.6-.2 1 .2.8.9l-2.2 10.1c-.2.7-.6.8-1.1.5l-3.4-2.5-1.6 1.6c-.2.2-.3.3-.6.3l.2-3.5 6.4-5.8c.3-.2-.1-.4-.4-.2l-7.9 5-3.4-1.1c-.7-.2-.7-.6.1-.9z"/></svg><span>Все переводы в Telegram</span></a></div>
     </div>
   </section>
 
@@ -1589,9 +1617,9 @@
     <div style="font-size:0.75rem;letter-spacing:0.25em;text-transform:uppercase;color:var(--gold);margin-bottom:10px;">Telegram-канал</div>
     <div style="font-family:'Playfair Display',serif;font-size:1.3rem;color:var(--red);margin-bottom:12px;">Читай главы первым</div>
     <p style="font-size:0.95rem;color:var(--muted);margin-bottom:16px;">Свежие главы, обновления и новости переводов — всё в одном месте.</p>
-    <div style="display:flex;gap:14px;flex-wrap:wrap;justify-content:center">
-      <a href="https://t.me/tarabarshinachina" class="btn" target="_blank" style="margin-top:0">Подписаться на канал →</a>
-      <a href="https://boosty.to/tarabarshinachina" class="btn-boosty" target="_blank"><span class="svc-ico sm ico-boosty" style="border-radius:5px"></span> Boosty</a>
+    <div class="tg-action-row">
+      <a href="https://t.me/tarabarshinachina" class="btn-telegram" target="_blank" rel="noopener noreferrer"><svg class="telegram-mark" viewBox="0 0 24 24" fill="none" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="11" fill="#229ED9"/><path fill="#fff" d="M5.2 11.6l13.1-5.1c.6-.2 1 .2.8.9l-2.2 10.1c-.2.7-.6.8-1.1.5l-3.4-2.5-1.6 1.6c-.2.2-.3.3-.6.3l.2-3.5 6.4-5.8c.3-.2-.1-.4-.4-.2l-7.9 5-3.4-1.1c-.7-.2-.7-.6.1-.9z"/></svg><span>Telegram</span></a>
+      <a href="https://boosty.to/tarabarshinachina" class="btn-boosty" target="_blank" rel="noopener noreferrer"><span class="svc-ico sm ico-boosty" style="border-radius:5px" aria-hidden="true"></span><span>Boosty</span></a>
     </div>
   </div>
 
@@ -1608,6 +1636,7 @@
       <a onclick="showSection('forum')">Форум</a>
       <a onclick="document.getElementById('privacy-modal').classList.add('active')">Политика конфиденциальности</a>
       <a onclick="document.getElementById('terms-modal').classList.add('active')">Пользовательское соглашение</a>
+      <a href="#analytics-settings" onclick="event.preventDefault();openAnalyticsSettings()">Настройки статистики</a>
       <a href="mailto:chinesetarabarshchina@gmail.com" class="sup-link">Поддержка: chinesetarabarshchina@gmail.com</a>
       <a onclick="showSection('saved')">Сохранённое</a>
       <a onclick="installApp()" class="install-link" style="display:none;color:var(--gold)">📲 Установить приложение</a>
@@ -1924,6 +1953,15 @@
 </div>
 
 <!-- ══════════════ ACCESS CODE MODAL ══════════════ -->
+<div class="modal-overlay" id="analytics-settings" onclick="if(event.target===this)this.classList.remove('active')">
+  <div class="modal-box" role="dialog" aria-modal="true" aria-labelledby="analytics-settings-title" style="max-width:440px">
+    <button class="modal-close" aria-label="Закрыть" onclick="document.getElementById('analytics-settings').classList.remove('active')">✕</button>
+    <h2 id="analytics-settings-title">Настройки статистики</h2>
+    <p id="catalog-analytics-note" aria-live="polite"></p>
+    <p style="font-size:.9rem;color:var(--muted)">Выбор сохраняется в этом браузере. Отказ не влияет на чтение и оплату.</p>
+    <div class="analytics-actions"><button type="button" class="btn-plain" id="catalog-analytics-yes" onclick="setCatalogAnalytics('yes')">Разрешить</button><button type="button" class="btn-plain" id="catalog-analytics-no" onclick="setCatalogAnalytics('no')">Не собирать</button></div>
+  </div>
+</div>
 <div class="modal-overlay" id="privacy-modal" onclick="if(event.target===this)this.classList.remove('active')">
   <div class="modal-box" style="max-width:720px;max-height:85vh;overflow:auto;text-align:left">
     <button class="modal-close" onclick="document.getElementById('privacy-modal').classList.remove('active')">✕</button>
@@ -1937,7 +1975,7 @@
 <p>идентификаторы аккаунта (логин, ID, никнейм и т.п.);</p>
 <p>техническую информацию (IP-адрес, данные о браузере, устройстве и операционной системе);</p>
 <p>историю взаимодействий с Сервисом.</p>
-<p>2.3. По выбору Пользователя в каталоге может собираться статистика открытий произведений, чтения и переходов к оплате. Для этого используется случайный идентификатор сессии, дата, номер произведения и вид события. При покупке идентификатор может связываться с записью платежа для подсчёта конверсии. Сырые события предназначены для анализа за последние 90 дней; платёжные записи сохраняются отдельно. Для ограничения злоупотреблений используются технические данные, включая идентификатор аккаунта либо хеш сетевого адреса. Разрешение на статистику можно отключить в каталоге; чтение и оплата останутся доступны. Отказ не удаляет уже записанные события.</p>
+<p>2.3. По выбору Пользователя в каталоге может собираться статистика открытий произведений, чтения и переходов к оплате. Для этого используется случайный идентификатор сессии, дата, номер произведения и вид события. При покупке идентификатор может связываться с записью платежа для подсчёта конверсии. Сырые события предназначены для анализа за последние 90 дней; платёжные записи сохраняются отдельно. Для ограничения злоупотреблений используются технические данные, включая идентификатор аккаунта либо хеш сетевого адреса. Разрешение на статистику можно изменить в разделе «Настройки статистики» внизу сайта; выбор хранится в браузере (при необходимости в техническом cookie, без идентификатора пользователя); чтение и оплата останутся доступны. Отказ не удаляет уже записанные события.</p>
 <p>2.2. Сервис не требует от Пользователя предоставления паспортных данных, документов, фотографий или другой личной информации, кроме минимально необходимой для работы.</p>
 <h3 style="margin:18px 0 6px">3. Использование информации</h3>
 <p>3.1. Сервис может использовать полученную информацию исключительно для:</p>
@@ -2048,7 +2086,7 @@
 </div>
 
 <!-- Supabase SDK -->
-<script src="site-boot.js?v=20261211-3" defer></script>
+<script src="site-boot.js?v=20261211-4" defer></script>
 
 <!-- ══════════════ TYPO MODAL ══════════════ -->
 <div class="modal-overlay" id="typo-modal" onclick="if(event.target===this)closeTypoModal()">

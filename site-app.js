@@ -2124,7 +2124,7 @@ function adminCancelEdit(){
 let _docxLibraryPromise=null;
 function loadDocxLibrary(){
   if(window.mammoth)return Promise.resolve(window.mammoth);
-  if(!_docxLibraryPromise)_docxLibraryPromise=window.loadSiteDependency('vendor/mammoth-1.6.0.js',()=>window.mammoth,3500).catch(()=>window.loadSiteDependency('https://cdn.jsdelivr.net/npm/mammoth@1.6.0/mammoth.browser.min.js',()=>window.mammoth,12000)).catch(e=>{_docxLibraryPromise=null;throw e;});
+  if(!_docxLibraryPromise)_docxLibraryPromise=window.loadSiteDependency('vendor/mammoth-1.6.0.js',()=>window.mammoth,12000).catch(e=>{_docxLibraryPromise=null;throw e;});
   return _docxLibraryPromise;
 }
 let _docxParsed=[];

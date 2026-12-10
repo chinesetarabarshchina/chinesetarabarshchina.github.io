@@ -649,7 +649,11 @@
   .btn-stars:hover { background:rgba(196,154,42,0.18); transform:translateY(-2px); }
   .catalog-telegram { margin-top:24px; display:flex; justify-content:flex-start; }
   .catalog-telegram .btn { margin:0; text-align:center; box-sizing:border-box; max-width:100%; }
-  .support-actions > a { box-sizing:border-box; justify-content:center; text-align:center; }
+  .support-actions { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; }
+  .support-actions > a { box-sizing:border-box; width:100%; min-width:0; justify-content:center; text-align:center; min-height:54px; padding:12px 10px; font-size:.94rem; line-height:1.3; letter-spacing:.04em; text-transform:none; box-shadow:none; border:1px solid transparent; }
+  .support-actions .btn-stars { background:#229ED9; color:#fff; border-color:#229ED9; }
+  .support-actions .btn-stars:hover { background:#168ac2; }
+  @media(max-width:540px){ .support-actions { grid-template-columns:1fr; } .support-actions > a { min-height:50px; } }
   [hidden] { display:none !important; }
   .tg-action-row { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; max-width:540px; margin:0 auto; }
   .tg-action-row > a { box-sizing:border-box; width:100%; min-width:0; display:flex; align-items:center; justify-content:center; gap:9px; min-height:50px; padding:12px 14px; margin:0; font-size:.95rem; letter-spacing:.06em; text-transform:none; text-align:center; line-height:1.3; border-radius:3px; }
@@ -1520,8 +1524,8 @@
         <li>Поддержка переводов — без неё их было бы меньше</li>
       </ul>
       <div class="support-actions">
-        <a href="https://boosty.to/tarabarshinachina" target="_blank" class="btn-boosty"><span class="svc-ico sm ico-boosty" style="border-radius:5px"></span> Подписка на Boosty</a>
-        <a href="https://t.me/+aiqhiGzleiY0NDQy" target="_blank" rel="noopener noreferrer" class="btn-stars"><span class="svc-ico sm ico-stars"></span> Ранний доступ в Telegram</a>
+        <a href="https://boosty.to/tarabarshinachina" target="_blank" rel="noopener noreferrer" class="btn-boosty"><span class="svc-ico sm ico-boosty" style="border-radius:5px" aria-hidden="true"></span><span>Подписка на Boosty</span></a>
+        <a href="https://t.me/+aiqhiGzleiY0NDQy" target="_blank" rel="noopener noreferrer" class="btn-stars"><svg class="telegram-mark" viewBox="0 0 24 24" fill="none" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="11" fill="#229ED9"/><path fill="#fff" d="M5.2 11.6l13.1-5.1c.6-.2 1 .2.8.9l-2.2 10.1c-.2.7-.6.8-1.1.5l-3.4-2.5-1.6 1.6c-.2.2-.3.3-.6.3l.2-3.5 6.4-5.8c.3-.2-.1-.4-.4-.2l-7.9 5-3.4-1.1c-.7-.2-.7-.6.1-.9z"/></svg><span>Подписка в Telegram</span></a>
       </div>
     </div>
   </div>
@@ -2086,7 +2090,7 @@
 </div>
 
 <!-- Supabase SDK -->
-<script src="site-boot.js?v=20261211-4" defer></script>
+<script src="site-boot.js?v=20261211-5" defer></script>
 
 <!-- ══════════════ TYPO MODAL ══════════════ -->
 <div class="modal-overlay" id="typo-modal" onclick="if(event.target===this)closeTypoModal()">

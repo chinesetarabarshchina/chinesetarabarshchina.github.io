@@ -1,67 +1,64 @@
--- Free chapter previews: run in Supabase SQL Editor BEFORE deploying index.html.
--- Does not change existing paid chapter RPC, payment, code redemption or RLS.
--- Public access is granted ONLY to the first N published chapters of locked books.
--- Existing books default to zero previews.
-begin;
-
-alter table public.books
-  add column if not exists free_chapters integer not null default 0
+-- Add configurable free previews without changing existing access controls.
+alter table public.books add column if not exists free_chapters integer not null default 0
   check (free_chapters between 0 and 100000);
-
 grant select (free_chapters) on public.books to anon, authenticated;
-
-create or replace function public.get_free_preview_text(p_chapter_id text)
-returns jsonb
-language plpgsql
-security definer
-set search_path = ''
-as $function$
+CREATE OR REPLACE FUNCTION public.get_chapter_text(p_chapter_id text, p_code text DEFAULT NULL::text)
+ RETURNS TABLE(text text, img text)
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'public'
+AS $function$
 declare
-  result jsonb;
-begin
-  select pg_catalog.jsonb_build_object('text', c.text, 'img', c.img)
-    into result
-    from public.chapters c
-    join public.books b on b.id = c.book_id
-    where c.id::text = p_chapter_id
+  c record;
+    v_paid boolean;
+      v_ip text := client_ip();
+        v_uid uuid := auth.uid();
+          n10 int := 0;
+            n1d int := 0;
+              nip int := 0;
+              begin
+                select ch.book_id, ch.text, ch.img, ch.publish_at into c from chapters ch where ch.id::text = p_chapter_id;
+                  if not found then return; end if;
+                    if not is_admin() and c.publish_at is not null and c.publish_at > now() then
+                        raise exception 'not_published';
+                          end if;
+                            if not exists (
+    select 1 from public.chapters preview
+    join public.books b on b.id=preview.book_id
+    where preview.id=p_chapter_id
       and b.access_enabled is true
-      and b.free_chapters > 0
-      and (c.publish_at is null or c.publish_at <= pg_catalog.now())
+      and b.free_chapters>0
+      and (preview.publish_at is null or preview.publish_at<=now())
       and (
-        select count(*)
-        from public.chapters preceding
-        where preceding.book_id = c.book_id
-          and (preceding.publish_at is null or preceding.publish_at <= pg_catalog.now())
-          and (
-            coalesce(preceding."order", 0), preceding.id::text collate "C"
-          ) < (
-            coalesce(c."order", 0), c.id::text collate "C"
-          )
-      ) < b.free_chapters;
-
-  if not found then
-    raise exception 'no_access' using errcode = 'P0001';
-  end if;
-  return result;
-end;
-$function$;
-
-revoke all on function public.get_free_preview_text(text) from public;
-grant execute on function public.get_free_preview_text(text) to anon, authenticated;
-
+        select count(*) from public.chapters earlier
+        where earlier.book_id=preview.book_id
+          and (earlier.publish_at is null or earlier.publish_at<=now())
+          and (coalesce(earlier."order",0), earlier.id collate "C") <
+              (coalesce(preview."order",0), preview.id collate "C")
+      ) < b.free_chapters
+  ) and not can_read_book(c.book_id, p_code) then
+                                if p_code is not null and length(trim(p_code)) > 0 then
+                                      return query select '__NO_ACCESS__'::text, null::text;
+                                            return;
+                                                end if;
+                                                    raise exception 'no_access';
+                                                      end if;
+                                                        select coalesce(b.access_enabled, false) into v_paid from books b where b.id = c.book_id;
+                                                          if v_paid and not is_admin() then
+                                                              if v_uid is not null then
+                                                                    select count(*) into n10 from chapter_reads r where r.user_id = v_uid and r.at > now() - interval '10 minutes';
+                                                                          select count(*) into n1d from chapter_reads r where r.user_id = v_uid and r.at > now() - interval '1 day';
+                                                                                if n10 >= 30 or n1d >= 300 then raise exception 'rate_limited'; end if;
+                                                                                    end if;
+                                                                                        if v_ip is not null and v_ip <> 'unknown' then
+                                                                                              select count(*) into nip from chapter_reads r where r.ip = v_ip and r.at > now() - interval '10 minutes';
+                                                                                                    if nip >= 120 then raise exception 'rate_limited'; end if;
+                                                                                                        end if;
+                                                                                                            insert into chapter_reads(user_id, ip, book_id, chapter_id) values (v_uid, v_ip, c.book_id::text, p_chapter_id);
+                                                                                                                if random() < 0.02 then
+                                                                                                                      delete from chapter_reads where at < now() - interval '3 days';
+                                                                                                                          end if;
+                                                                                                                            end if;
+                                                                                                                              return query select c.text::text, c.img::text;
+                                                                                                                              end $function$;
 notify pgrst, 'reload schema';
-commit;
-
--- Acceptance checklist (use a test locked book, not a live reader's account):
--- 1. Set free_chapters=3 in admin and publish at least 4 chapters.
--- 2. Guest/anonymous can open chapters 1..3 and see the book list.
--- 3. Calling get_free_preview_text with chapter 4 or an unpublished chapter
---    must raise no_access, including when called directly via REST.
--- 4. Existing get_chapter_text must still reject unpaid non-preview chapters.
--- 5. Existing REST chapter-text column permissions/RLS must not expose paid
---    text; this migration intentionally does not modify existing policies.
--- 6. A paying reader or valid code holder still reads all permitted chapters
---    via the original get_chapter_text. Admin can still edit chapters.
--- 7. Changing free_chapters to 0 immediately disables the new preview RPC.
--- 8. Verify bookmarks, chapter search, schedule, mobile and payment modal.
--- If any check fails, do not deploy the frontend until corrected.

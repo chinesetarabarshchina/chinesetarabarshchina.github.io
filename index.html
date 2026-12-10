@@ -3271,11 +3271,9 @@ async function _openChapterInner(bookId,chapIdx){
 
   // Загружаем полный текст главы (доступно всем — anon RLS должна разрешать SELECT)
   document.getElementById('chapter-content').innerHTML='<p style="color:var(--muted)">Загрузка...</p>';
-  const _rpc = !isAdmin&&isFreePreviewChapter(bookId,chapIdx)
-    ? await sb.rpc('get_free_preview_text',{p_chapter_id:String(ch.id)})
-    : await sb.rpc('get_chapter_text',{p_chapter_id:String(ch.id),p_code:getBookCode(bookId)});
+  const _rpc = await sb.rpc('get_chapter_text',{p_chapter_id:String(ch.id),p_code:getBookCode(bookId)});
   const chErr=_rpc.error; const chFull=Array.isArray(_rpc.data)?_rpc.data[0]:_rpc.data;
-  if(chErr&&/no_access/.test(chErr.message||'')){ try{const u=getUnlockedBooks();delete u[String(bookId)];localStorage.setItem('_unlockedBooks',JSON.stringify(u));}catch(_){} requireBookAccess(bookId,()=>openChapter(bookId,chapIdx)); return; }
+  if((chErr&&/no_access/.test(chErr.message||''))||(chFull&&chFull.text==='__NO_ACCESS__')){ try{const u=getUnlockedBooks();delete u[String(bookId)];localStorage.setItem('_unlockedBooks',JSON.stringify(u));}catch(_){} requireBookAccess(bookId,()=>openChapter(bookId,chapIdx)); return; }
   if(chErr){
     console.error('chapter text load error:', chErr);
     // Если RLS блокирует — предлагаем войти, иначе показываем ошибку

@@ -110,6 +110,9 @@ function _getStoredToken(){
 }
 
 async function sbFetch(path, options={}){
+  try{return await sbFetchInner(path,options);}catch(e){return {data:null,error:{message:e?.message||'Ошибка подключения',code:'NETWORK'}};}
+}
+async function sbFetchInner(path, options={}){
   // Сначала пробуем токен из storage (без сети)
   let token = _getStoredToken() || SUPABASE_ANON_KEY;
   const url = SUPABASE_URL + '/rest/v1/' + path;
@@ -1316,7 +1319,9 @@ async function openChapter(bookId,chapIdx){
   }
   return _openChapterInner(bookId,chapIdx);
 }
+let _chapterRequest=0;
 async function _openChapterInner(bookId,chapIdx){
+  const request=++_chapterRequest,readerUid=currentUser?.uid||null;
   currentBookId=bookId; currentChapIdx=chapIdx;
   const b=getData('books',[]).find(x=>String(x.id)===String(bookId));
   const chs=getChapters(bookId);
@@ -1356,6 +1361,7 @@ async function _openChapterInner(bookId,chapIdx){
   // Загружаем полный текст главы (доступно всем — anon RLS должна разрешать SELECT)
   document.getElementById('chapter-content').innerHTML='<p style="color:var(--muted)">Загрузка...</p>';
   const _rpc = await sb.rpc('get_chapter_text',{p_chapter_id:String(ch.id),p_code:getBookCode(bookId)});
+  if(request!==_chapterRequest||readerUid!==(currentUser?.uid||null))return;
   const chErr=_rpc.error; const chFull=Array.isArray(_rpc.data)?_rpc.data[0]:_rpc.data;
   if((chErr&&/no_access/.test(chErr.message||''))||(chFull&&chFull.text==='__NO_ACCESS__')){ try{const u=getUnlockedBooks();delete u[String(bookId)];localStorage.setItem('_unlockedBooks',JSON.stringify(u));}catch(_){} requireBookAccess(bookId,()=>openChapter(bookId,chapIdx)); return; }
   if(chErr){
@@ -1514,6 +1520,7 @@ function updateReadProgress(){
   bar.style.display='block'; bar.style.width=pct+'%';
 }
 function showPageRaw(name){
+  if(name!=='chapter')++_chapterRequest;
   if(name!=='profile'){resetAdminMfaSetup();const w=document.getElementById('translator-workspace');if(w){w.hidden=true;w.replaceChildren();}}
   if(name!=='admin')clearExtendedAdmin();
   if(name!=='chapter'){ const t=document.getElementById('typo-btn'); if(t)t.style.display='none'; }
@@ -1768,7 +1775,7 @@ async function postComment(key){
       text,
       date:moscowDateLabel()
     };
-    console.log('postComment: inserting', JSON.stringify(newComment));
+    // Do not write reader identities or comment content to the browser console.
     const {data:inserted, error:insErr}=await sb.from('comments').insert(newComment).select();
     if(insErr){
       console.error('postComment INSERT error:', insErr.message, insErr.code, insErr.details, insErr.hint);
@@ -2012,9 +2019,10 @@ function populateAdminBookSelect(forceBookId){
   if(prev&&[...sel.options].some(o=>o.value===prev)) sel.value=prev;
   renderAdminChapters();
 }
-let _savingChapter=false;
+let _savingChapter=false,_editChapterRequest=0,_editChapterReady=true;
 async function adminSaveChapter(){
   if(_savingChapter){return;}
+  if(editingChapterId&&!_editChapterReady){_alert('Дождитесь успешной загрузки текста главы.');return;}
   const bookId=parseInt(document.getElementById('admin-chapter-book').value);
   if(!bookId||isNaN(bookId)){_alert('⚠ Сначала выберите произведение!');return;}
   const title=document.getElementById('admin-chapter-title').value.trim();
@@ -2121,12 +2129,7 @@ async function adminEditChapterFromReader(bookId,chapIdx){
   document.getElementById('btn-cancel-edit').style.display='';
   document.getElementById('editing-label').textContent='Редактирование: «'+ch.title+'»';
   // Загружаем текст отдельно — в кэше его нет
-  const textEl=document.getElementById('admin-chapter-text');
-  textEl.value='Загрузка текста...';
-  const _r1=await sb.rpc('get_chapter_text',{p_chapter_id:String(ch.id)});
-  const data=Array.isArray(_r1.data)?_r1.data[0]:_r1.data, error=_r1.error;
-  textEl.value=data?data.text||'':'';
-  if(error) textEl.value='';
+  await loadChapterForEditor(ch.id);
 }
 async function adminEditChapter(bookId,chapId){
   const ch=getChapters(bookId).find(c=>c.id===chapId); if(!ch)return;
@@ -2140,15 +2143,24 @@ async function adminEditChapter(bookId,chapId){
   document.getElementById('btn-cancel-edit').style.display='';
   document.getElementById('editing-label').textContent='Редактирование: «'+ch.title+'»';
   // Загружаем текст отдельно — в кэше его нет
-  const textEl=document.getElementById('admin-chapter-text');
-  textEl.value='Загрузка текста...';
-  const _r2=await sb.rpc('get_chapter_text',{p_chapter_id:String(chapId)});
-  const data=Array.isArray(_r2.data)?_r2.data[0]:_r2.data, error=_r2.error;
-  textEl.value=data?data.text||'':'';
-  if(error) textEl.value='';
+  await loadChapterForEditor(chapId);
   window.scrollTo(0,0);
 }
+async function loadChapterForEditor(id){
+  const request=++_editChapterRequest,area=document.getElementById('admin-chapter-text'),btn=document.getElementById('btn-save-chapter');
+  _editChapterReady=false;area.value='';area.placeholder='Загрузка текста…';area.readOnly=true;if(btn)btn.disabled=true;
+  try{
+    const r=await sb.rpc('get_chapter_text',{p_chapter_id:String(id)});
+    if(request!==_editChapterRequest||String(editingChapterId)!==String(id))return;
+    const d=Array.isArray(r.data)?r.data[0]:r.data;
+    if(r.error||!d||d.text==='__NO_ACCESS__'||typeof d.text!=='string')throw new Error(r.error?.message||'Текст недоступен');
+    area.value=d.text;area.readOnly=false;area.placeholder='';_editChapterReady=true;if(btn)btn.disabled=false;
+  }catch(e){if(request!==_editChapterRequest)return;area.placeholder='Не удалось загрузить текст. Откройте главу заново.';showMsg(document.getElementById('admin-chapters-msg'),e.message,'error');}
+}
 function adminCancelEdit(){
+  ++_editChapterRequest;_editChapterReady=true;
+  const area=document.getElementById('admin-chapter-text');area.readOnly=false;area.placeholder='';
+  const btn=document.getElementById('btn-save-chapter');if(btn&&!_savingChapter)btn.disabled=false;
   editingChapterId=null;
   ['admin-chapter-title','admin-chapter-text','admin-chapter-img','admin-chapter-publish'].forEach(id=>document.getElementById(id).value='');
   document.getElementById('btn-cancel-edit').style.display='none';
@@ -2256,7 +2268,8 @@ function cancelDocxImport(){
 }
 async function adminDeleteChapter(bookId,chapId){
   _confirmAsync('Удалить главу?', async ok => { if(!ok) return;
-    await sb.from('chapters').delete().eq('id',chapId);
+    const {data,error}=await sb.from('chapters').delete().eq('id',chapId).select('id');
+    if(error||!data?.length){_alert('Глава не удалена: '+(error?.message||'сервер не подтвердил операцию'));return;}
     const chs=getData('chapters',[]); _cache['chapters']=chs.filter(c=>String(c.id)!==String(chapId));
     renderAdminChapters();
     if(currentBookId===bookId) renderChaptersList(bookId);
@@ -2353,8 +2366,9 @@ function adminCancelBookEdit(){
 }
 async function adminDeleteBook(id){
   _confirmAsync('Удалить?', async ok => { if(!ok) return;
-    await sb.from('books').delete().eq('id',id);
-    _cache['books']=getData('books',[]).filter(b=>b.id!==id);
+    const {data,error}=await sb.from('books').delete().eq('id',id).select('id');
+    if(error||!data?.length){_alert('Произведение не удалено: '+(error?.message||'сервер не подтвердил операцию'));return;}
+    _cache['books']=getData('books',[]).filter(b=>String(b.id)!==String(id));
     renderAdminBooks(); renderWorksGrid();
   });
 }
@@ -2376,14 +2390,16 @@ async function adminSaveBlogPost(){
   if(!title||!text){showMsg(msg,'Заполните заголовок и текст.','error');return;}
   const posts=getData('blog_posts',[]);
   if(editingBlogId){
-    await sb.from('blog_posts').update({day,month,title,text}).eq('id',editingBlogId);
+    const {data,error}=await sb.from('blog_posts').update({day,month,title,text}).eq('id',editingBlogId).select().single();
+    if(error||!data){showMsg(msg,'Ошибка: '+(error?.message||'сервер не подтвердил сохранение'),'error');return;}
     const i=posts.findIndex(p=>p.id===editingBlogId);
-    if(i!==-1) posts[i]={...posts[i],day,month,title,text};
+    if(i!==-1)posts[i]=data;
     showMsg(msg,'Обновлено!','success');
   } else {
     const newId='b'+Date.now();
-    await sb.from('blog_posts').insert({id:newId,day,month,title,text});
-    posts.unshift({id:newId,day,month,title,text});
+    const {data,error}=await sb.from('blog_posts').insert({id:newId,day,month,title,text}).select().single();
+    if(error||!data){showMsg(msg,'Ошибка: '+(error?.message||'сервер не подтвердил сохранение'),'error');return;}
+    posts.unshift(data);
     showMsg(msg,'Добавлено!','success');
   }
   _cache['blog_posts']=posts; adminCancelBlogEdit(); renderAdminBlogList(); renderBlogPosts();
@@ -2407,8 +2423,9 @@ function adminCancelBlogEdit(){
 }
 async function adminDeleteBlog(id){
   _confirmAsync('Удалить?', async ok => { if(!ok) return;
-    await sb.from('blog_posts').delete().eq('id',id);
-    _cache['blog_posts']=getData('blog_posts',[]).filter(p=>p.id!==id);
+    const {data,error}=await sb.from('blog_posts').delete().eq('id',id).select('id');
+    if(error||!data?.length){_alert('Запись не удалена: '+(error?.message||'сервер не подтвердил операцию'));return;}
+    _cache['blog_posts']=getData('blog_posts',[]).filter(p=>String(p.id)!==String(id));
     renderAdminBlogList(); renderBlogPosts();
   });
 }

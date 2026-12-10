@@ -2216,24 +2216,35 @@ function loadDocxLibrary(){
   if(!_docxLibraryPromise)_docxLibraryPromise=window.loadSiteDependency('vendor/mammoth-1.6.0.js',()=>window.mammoth,12000).catch(e=>{_docxLibraryPromise=null;throw e;});
   return _docxLibraryPromise;
 }
-let _docxParsed=[],_docxBatch=null,_docxBusy=false;
+let _docxParsed=[],_docxBatch=null,_docxBusy=false,_docxPreviewSeq=0;
 function previewDocxImport(e){
+  if(_docxBusy)return;
   const file=e.target.files[0]; if(!file)return;
-  document.getElementById('docx-filename').textContent=file.name;
+  const seq=++_docxPreviewSeq;
+  _docxParsed=[];_docxBatch=null;
+  renderDocxPreview();
+  const filename=document.getElementById('docx-filename');
+  filename.textContent=file.name+' — обработка…';
+  document.getElementById('docx-import-msg').textContent='';
+  const fail=err=>{if(seq===_docxPreviewSeq){filename.textContent='Ошибка: '+(err?.message||'Не удалось прочитать файл.');e.target.value='';}};
   const reader=new FileReader();
+  reader.onerror=()=>fail(reader.error);
+  reader.onabort=()=>fail(new Error('Чтение файла прервано.'));
   reader.onload=ev=>{
+    if(seq!==_docxPreviewSeq)return;
     loadDocxLibrary().then(lib=>lib.convertToHtml({arrayBuffer:ev.target.result})).then(result=>{
+      if(seq!==_docxPreviewSeq)return;
       const htmlDoc=result.value;
       // Template contents are inert; only plain text is extracted.
       const tmp=document.createElement('template');
       tmp.innerHTML=htmlDoc;
       const nodes=[...tmp.content.childNodes];
-      _docxParsed=[];
+      const parsed=[];
       let current=null;
       nodes.forEach(node=>{
         const tag=(node.tagName||'').toLowerCase();
         if(tag==='h1'||tag==='h2'||tag==='h3'){
-          if(current&&current.text.trim())_docxParsed.push(current);
+          if(current&&current.text.trim())parsed.push(current);
           current={title:node.textContent.trim(),text:''};
         } else if(current){
           const clone=node.cloneNode(true);
@@ -2242,11 +2253,14 @@ function previewDocxImport(e){
           if(t) current.text+=(current.text?'\n\n':'')+t;
         }
       });
-      if(current&&current.text.trim())_docxParsed.push(current);
+      if(current&&current.text.trim())parsed.push(current);
+      _docxParsed=parsed;
+      filename.textContent=file.name+(parsed.length?'':' — заголовки глав не найдены');
+      if(!parsed.length)e.target.value='';
       renderDocxPreview();
-    }).catch(err=>{document.getElementById('docx-filename').textContent='Ошибка: '+err.message;});
+    }).catch(fail);
   };
-  reader.readAsArrayBuffer(file);
+  try{reader.readAsArrayBuffer(file);}catch(err){fail(err);}
 }
 function renderDocxPreview(){
   const wrap=document.getElementById('docx-preview-wrap');
@@ -2268,6 +2282,8 @@ async function importDocxChapters(){
   if(!Number.isSafeInteger(bookId)||bookId<=0){showMsg(msg,'Сначала выберите произведение.','error');return;}
   if(!uid||currentUser.role!=='admin')return;
   _docxBusy=true;
+  const fileInput=document.getElementById('docx-import-input');
+  fileInput.disabled=true;
   const parsed=_docxParsed;
   try{
     if(!_docxBatch||_docxBatch.parsed!==parsed||_docxBatch.bookId!==bookId||_docxBatch.uid!==uid){
@@ -2302,10 +2318,11 @@ async function importDocxChapters(){
   }catch(e){
     showMsg(msg,'Импорт не завершён: '+e.message+' Подтверждено глав: '+(_docxBatch?.confirmed.size||0)+'. Повторите импорт этого же файла в текущей форме.','error');
     renderAdminChapters();
-  }finally{_docxBusy=false;}
+  }finally{_docxBusy=false;fileInput.disabled=false;}
 }
 function cancelDocxImport(){
   if(_docxBusy)return;
+  ++_docxPreviewSeq;
   _docxBatch=null;_docxParsed=[];
   document.getElementById('docx-preview-wrap').style.display='none';
   document.getElementById('docx-filename').textContent='';

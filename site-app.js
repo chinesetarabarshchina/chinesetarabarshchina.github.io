@@ -502,7 +502,7 @@ async function logout(){
     await Promise.race([ sb.auth.signOut({scope:'local'}), new Promise(res=>setTimeout(res,3000)) ]);
   }catch(e){ console.warn('signOut:',e); }
   clearStoredSession();
-  currentUser=null; _cache['subs']=[]; _cache['rp']={};
+  currentUser=null; _cache['subs']=[]; _cache['rp']={};_cache['access']=[];_cache['access_uid']=null;
   renderNav(); showAdminBars(false); renderSaved(); renderWorksGrid();
   const fbtn=document.getElementById('forum-new-btn'); if(fbtn)fbtn.style.display='none';
   showPage('main'); showSection('home');
@@ -519,7 +519,7 @@ async function handleAuthChange(event, session){
   if(event === 'PASSWORD_RECOVERY') {
     if(session && session.access_token){
       _recoveryToken = session.access_token;
-      sessionStorage.setItem('_recoveryAt', session.access_token);
+      try{sessionStorage.setItem('_recoveryAt', session.access_token);}catch(_){}
     }
     document.getElementById('reset-password-modal').classList.add('active');
     return;
@@ -568,7 +568,7 @@ async function handleAuthChange(event, session){
     if(fbtn) fbtn.style.display = '';
   } else {
     resetAdminMfaSetup();
-    currentUser=null; renderNav(); showAdminBars(false);
+    currentUser=null; _cache['access']=[];_cache['access_uid']=null;renderNav(); showAdminBars(false);
     renderWorksGrid(); renderBlogPosts(); renderSaved();
     const fbtn = document.getElementById('forum-new-btn');
     if(fbtn) fbtn.style.display = 'none';
@@ -946,15 +946,19 @@ function previewPurchaseButton(bookId,idx,label){
 function isBookUnlocked(bookId){
   const b=getData('books',[]).find(x=>String(x.id)===String(bookId));
   if(!b||!b.access_enabled) return true;
-  if((_cache['access']||[]).some(x=>String(x)===String(bookId))) return true;
+  if(currentUser&&_cache['access_uid']===currentUser.uid&&(_cache['access']||[]).some(x=>String(x)===String(bookId))) return true;
   const unlocked=getUnlockedBooks();
   return unlocked[String(bookId)]===true;
 }
 // ═══ ОПЛАТА (Platega) ═══
 async function loadAccess(){
-  if(!currentUser){ _cache['access']=[]; return; }
-  const {data}=await sb.from('book_access').select('book_id').eq('user_id',currentUser.uid);
-  _cache['access']=(data||[]).map(r=>r.book_id);
+  if(!currentUser){_cache['access']=[];_cache['access_uid']=null;return false;}
+  const uid=currentUser.uid;
+  if(_cache['access_uid']!==uid){_cache['access']=[];_cache['access_uid']=uid;}
+  const {data,error}=await sb.from('book_access').select('book_id').eq('user_id',uid);
+  if(!currentUser||currentUser.uid!==uid||error||!Array.isArray(data))return false;
+  _cache['access']=data.map(r=>r.book_id);
+  return true;
 }
 async function buyBook(method){
   const pa=_pendingAccessAction; if(!pa) return;
@@ -965,7 +969,7 @@ async function buyBook(method){
   if(error||!data||data.error){ msg.innerHTML='<p style="color:var(--red)">'+((data&&data.error)?esc(data.error):'Онлайн-оплата скоро будет доступна. Пока можно получить доступ по коду — напишите на chinesetarabarshchina@gmail.com')+'</p>'; return; }
   if(data.already){ await loadAccess(); closeAccessModal(); openBookDetail(pa.bookId); return; }
   try{ sessionStorage.setItem('_payBook',String(pa.bookId)); }catch(_){}
-  location.href=data.redirect;
+  try{const u=new URL(data.redirect);if(u.protocol!=='https:'||u.username||u.password)throw new Error('unsafe redirect');location.assign(u.href);}catch(_){showMsg(msg,'Некорректная ссылка оплаты.','error');}
 }
 async function checkPaymentReturn(){
   const q=new URLSearchParams(location.search);
@@ -976,8 +980,8 @@ async function checkPaymentReturn(){
   // ждём вебхук от Platega (обычно несколько секунд)
   for(let i=0;i<20;i++){
     if(!currentUser){ await new Promise(r=>setTimeout(r,1000)); continue; }
-    await loadAccess();
-    if(isBookUnlocked(id)){ _alert('Оплата прошла — доступ открыт!'); renderWorksGrid(); _navStack.length=0; openBookDetail(Number(id)); return; }
+    const refreshed=await loadAccess();
+    if(refreshed&&(_cache['access']||[]).some(x=>String(x)===String(id))){ _alert('Доступ к произведению открыт!'); renderWorksGrid(); _navStack.length=0; openBookDetail(Number(id)); return; }
     await new Promise(r=>setTimeout(r,3000));
   }
   _alert('Платёж ещё обрабатывается. Доступ откроется автоматически — обновите страницу через пару минут.');
@@ -1122,6 +1126,7 @@ function openTypoModal(){
 function closeTypoModal(){ document.getElementById('typo-modal').classList.remove('active'); }
 async function submitTypo(){
   const msg=document.getElementById('typo-msg');
+  if(!currentUser){showMsg(msg,'Войдите в аккаунт, чтобы сообщить об опечатке.','error');return;}
   const ch=getChapters(currentBookId)[currentChapIdx];
   if(!ch||!_typoText){ closeTypoModal(); return; }
   const btn=document.querySelector('#typo-modal .btn-plain.filled'); if(btn) btn.disabled=true;
@@ -2263,10 +2268,11 @@ async function adminSaveBook(){
   const codePatch = access_code ? {access_code} : (access_enabled ? {} : {access_code:null});
   const books=getData('books',[]);
   if(editingBookId){
-    const {error}=await sbUpdate('books',{badge,title,author,translator,genre,meta,tags,desc,cover:cover||null,access_enabled,price,free_chapters,...codePatch},'id',editingBookId);
-    if(error){showMsg(msg,'Ошибка: '+error.message,'error');return;}
+    const {data,error}=await sbUpdate('books',{badge,title,author,translator,genre,meta,tags,desc,cover:cover||null,access_enabled,price,free_chapters,...codePatch},'id',editingBookId);
+    const updated=Array.isArray(data)?data[0]:data;
+    if(error||!updated){showMsg(msg,'Ошибка: '+(error?.message||'Изменения не сохранены. Проверьте права администратора и подтверждение входа.'),'error');return;}
     const i=books.findIndex(b=>String(b.id)===String(editingBookId));
-    if(i!==-1) books[i]={...books[i],badge,title,author,translator,genre,meta,tags,desc,cover:cover||null,access_enabled,price,free_chapters};
+    if(i!==-1)books[i]=updated;
     _cache['books']=books;
     try{const sc=JSON.parse(localStorage.getItem('_siteCache')||'{}');sc.books=books;localStorage.setItem('_siteCache',JSON.stringify(sc));}catch(_){}
     showMsg(msg,'Обновлено!','success');

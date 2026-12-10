@@ -1047,6 +1047,7 @@ async function submitAccessCode(){
 // ═══ BOOK DETAIL ══════════════════════════════
 function openBookDetail(bookId){
   const b0=getData('books',[]).find(x=>String(x.id)===String(bookId)); if(!b0)return;
+  recordCatalogStage(bookId,'card');
   const isAdmin0=currentUser&&currentUser.role==='admin';
   if(!isAdmin0 && !isBookUnlocked(bookId) && !freePreviewCount(bookId)){
     requireBookAccess(bookId, ()=>_openBookDetailInner(bookId));
@@ -1312,7 +1313,9 @@ function rsFF(v){ RS.fontFamily=v; applyRS(); }
 // ═══ CHAPTER READER ═══════════════════════════
 async function openChapter(bookId,chapIdx){
   const isAdmin0=currentUser&&currentUser.role==='admin';
-  if(!getChapters(bookId)[chapIdx])return;
+  const requested=getChapters(bookId)[chapIdx];
+  if(!requested)return;
+  if(!isAdmin0&&isScheduled(requested)){_alert('Глава будет доступна '+fmtDateTime(requested.publish_at));return;}
   if(!isAdmin0 && !isBookUnlocked(bookId) && !isFreePreviewChapter(bookId,chapIdx)){
     requireBookAccess(bookId, ()=>openChapter(bookId,chapIdx));
     return;
@@ -1546,7 +1549,7 @@ function goBack(){
   if(prev.type==='saved'){
     unsubForumPosts();
     showPageRaw('main');
-    showSection('forum');
+    showSection('saved');
     return;
   }
   if(prev.type==='main'){
@@ -1758,7 +1761,7 @@ async function postComment(key){
   if(inp)inp.value='';
   const savedReply=_replyTo;
   cancelReply();
-  const [bid,chid]=key.split('_');
+  const sep=key.indexOf('_'),bid=key.slice(0,sep),chid=key.slice(sep+1);
   try{
     const newComment={
       id: crypto.randomUUID ? crypto.randomUUID() : 'c'+Date.now()+'-'+Math.random().toString(36).slice(2,10),
@@ -1799,7 +1802,7 @@ async function postComment(key){
   }
 }
 async function deleteComment(key,cid){
-  const [bid,chid]=key.split('_');
+  const sep=key.indexOf('_'),bid=key.slice(0,sep),chid=key.slice(sep+1);
   const {error}=await sb.from('comments').delete().eq('id',cid);
   if(error){console.error('deleteComment error:',error.message);return;}
   if(!_cache['comments'])_cache['comments']={};
@@ -3150,27 +3153,57 @@ function filterCatalog(books){
   options(g,books.flatMap(genres),'Все жанры');
   options(t,books.map(b=>String(b.translator||'').trim()),'Все переводчики');
   const query=q.value.trim().toLocaleLowerCase('ru');
+  const reset=document.getElementById('catalog-filter-reset');
+  if(reset)reset.hidden=!(query||g.value||t.value||s.value);
   return books.filter(b=>(!g.value||genres(b).includes(g.value))&&(!t.value||String(b.translator||'').trim()===t.value)&&(!s.value||(s.value==='free'?!b.access_enabled:s.value==='preview'?b.access_enabled&&Number(b.free_chapters)>0:b.access_enabled))&&(!query||[b.title,b.author,b.translator,b.genre,b.tags].join(' ').toLocaleLowerCase('ru').includes(query)));
 }
 function resetCatalogFilters(){for(const id of ['catalog-query','catalog-genre','catalog-translator','catalog-access']){const el=document.getElementById(id);if(el)el.value='';}renderWorksGrid();}
 let _catalogSession=null,_catalogDay='',_catalogEvents=new Set(),_analyticsChoice=null;
-function analyticsChoice(){
-  if(_analyticsChoice!==null)return _analyticsChoice;
-  try{return localStorage.getItem('catalog-analytics')||sessionStorage.getItem('catalog-analytics')||'';}catch(_){return '';}
+function readCatalogAnalyticsPreference(){
+ const valid=v=>v==='yes'||v==='no';
+ try{const v=window.localStorage.getItem('catalog-analytics');if(valid(v))return v;}catch(_){}
+ try{const m=document.cookie.match(/(?:^|;\s*)catalog_analytics=(yes|no)(?:;|$)/);if(m)return m[1];}catch(_){}
+ try{const v=window.sessionStorage.getItem('catalog-analytics');if(valid(v))return v;}catch(_){}
+ return '';
+}
+function analyticsChoice(){return _analyticsChoice===null?readCatalogAnalyticsPreference():_analyticsChoice;}
+function clearAnalyticsSession(){
+ _catalogSession=null;_catalogEvents.clear();
+ try{sessionStorage.removeItem('catalog-session');}catch(_){}
 }
 function setCatalogAnalytics(value){
-  _analyticsChoice=value;
-  try{localStorage.setItem('catalog-analytics',value);}catch(_){}
-  try{sessionStorage.setItem('catalog-analytics',value);}catch(_){}
-  if(value!=='yes'){_catalogSession=null;_catalogEvents.clear();try{sessionStorage.removeItem('catalog-session');}catch(_){}}
-  renderAnalyticsChoice();
+ if(value!=='yes'&&value!=='no')return;
+ _analyticsChoice=value;
+ let durable=false;
+ try{window.localStorage.setItem('catalog-analytics',value);durable=window.localStorage.getItem('catalog-analytics')===value;}catch(_){}
+ try{window.sessionStorage.setItem('catalog-analytics',value);}catch(_){}
+ try{
+  if(!durable)document.cookie='catalog_analytics='+value+'; Max-Age=31536000; Path=/; SameSite=Lax; Secure';
+  else document.cookie='catalog_analytics=; Max-Age=0; Path=/; SameSite=Lax; Secure';
+ }catch(_){}
+ if(value==='no')clearAnalyticsSession();
+ renderAnalyticsChoice();
+ const modal=document.getElementById('analytics-settings');if(modal)modal.classList.remove('active');
 }
 function renderAnalyticsChoice(){
- const el=document.getElementById('catalog-analytics-note');if(!el)return;
- const choice=analyticsChoice();el.textContent=choice==='yes'?'Статистика посещений включена.':choice==='no'?'Статистика посещений отключена.':'Помогите улучшить каталог: разрешить сбор статистики чтения и покупок?';
+ const choice=analyticsChoice(),panel=document.getElementById('catalog-analytics-panel');
+ if(panel)panel.hidden=choice==='yes'||choice==='no';
+ const el=document.getElementById('catalog-analytics-note');
+ if(el)el.textContent=choice==='yes'?'Статистика посещений включена.':choice==='no'?'Статистика посещений отключена.':'Вы ещё не выбрали настройку.';
  const agree=document.getElementById('catalog-analytics-yes'),deny=document.getElementById('catalog-analytics-no');
  if(agree)agree.hidden=choice==='yes';if(deny)deny.hidden=choice==='no';
 }
+function openAnalyticsSettings(){
+ renderAnalyticsChoice();const modal=document.getElementById('analytics-settings');if(modal)modal.classList.add('active');
+}
+window.addEventListener('storage',e=>{
+ if(e.key==='catalog-analytics'||e.key===null){
+  _analyticsChoice=null;
+  if(analyticsChoice()!=='yes')clearAnalyticsSession();
+  renderAnalyticsChoice();
+ }
+});
+onSiteDomReady(renderAnalyticsChoice);
 function recordCatalogStage(book,stage){
   if(currentUser?.role==='admin'||analyticsChoice()!=='yes')return;
   try{

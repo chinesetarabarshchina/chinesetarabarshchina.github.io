@@ -55,9 +55,11 @@
   }
   async function start(){
     try{
-      // Prefer a first-party pinned copy when deployed. CDN is a normal network fallback, not an analytics dependency.
-      try{await window.loadSiteDependency('vendor/supabase-2.49.4.js',()=>window.supabase?.createClient,3500);}
-      catch(_){await window.loadSiteDependency('https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.4/dist/umd/supabase.js',()=>window.supabase?.createClient,9000);}
+      // Telegram's optional Mini App bridge is not needed in an ordinary in-app browser.
+      if(/tgWebAppData|tgWebAppVersion/.test(location.hash+location.search)||window.TelegramWebviewProxy){
+        window.loadSiteDependency('https://telegram.org/js/telegram-web-app.js',()=>window.Telegram?.WebApp,3500).catch(()=>{});
+      }
+      await window.loadSiteDependency('vendor/supabase-2.49.4.js',()=>window.supabase?.createClient,9000);
       await window.loadSiteDependency('site-app.js?v=20261211-1',()=>window.__siteAppReady===true,10000);
     }catch(e){console.warn('Site startup failed:',e?.message);await fallback();}
   }

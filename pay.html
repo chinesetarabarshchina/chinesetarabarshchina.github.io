@@ -3,6 +3,7 @@
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Оплата доступа — Китайская тарабарщина</title>
 <meta name="robots" content="noindex">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' https: data: blob:; connect-src 'self' https://dytcthyberbwhnyyiadg.supabase.co; object-src 'none'; base-uri 'self'; form-action 'self'; frame-src 'none';">
 <link rel="icon" href="favicon.png">
 <link href="https://fonts.googleapis.com/css2?family=Playfair+Display:ital,wght@0,400;0,700;1,400&family=EB+Garamond:ital,wght@0,400;0,500;1,400&display=swap" rel="stylesheet">
 <style>
@@ -105,8 +106,9 @@ footer a{color:var(--muted)}
   <span><a href="./?doc=privacy">Политика конфиденциальности</a> · <a href="./?doc=terms">Пользовательское соглашение</a> · Поддержка: <a href="mailto:chinesetarabarshchina@gmail.com">chinesetarabarshchina@gmail.com</a></span>
 </footer>
 
-<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.4/dist/umd/supabase.js"></script>
+<script src="vendor/supabase-2.49.4.js"></script>
 <script>
+if(!window.supabase?.createClient){const m=document.getElementById('msg');if(m)m.textContent='Не удалось загрузить оплату. Откройте сайт в обычном браузере.';throw new Error('SDK unavailable');}
 const sb=window.supabase.createClient('https://dytcthyberbwhnyyiadg.supabase.co','eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImR5dGN0aHliZXJid2hueXlpYWRnIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzYxMDY0MjIsImV4cCI6MjA5MTY4MjQyMn0.kvEl7LTjx0YEsZ0BYaZSOKjyig8JaByqE7KRe6Fv9BM',{auth:{persistSession:true,autoRefreshToken:true}});
 const $=id=>document.getElementById(id);
 const bookId=Number(new URLSearchParams(location.search).get('book'));
@@ -132,7 +134,7 @@ function msg(t,ok){const m=$('msg');m.className='msg '+(ok?'ok':'err');m.textCon
   $('go').onclick=async()=>{
     $('go').disabled=true; $('got').textContent='Создаём платёж…';
     const {data,error}=await sb.functions.invoke('platega-create',{body:{book_id:bookId,method,return_url:home}});
-    if(data&&data.redirect){ location.href=data.redirect; return; }
+    if(data&&data.redirect){try{const u=new URL(data.redirect);if(u.protocol==='https:'&&!u.username&&!u.password){location.assign(u.href);return;}}catch(_){}msg('Некорректная ссылка оплаты.');$('go').disabled=false;$('got').textContent='Оплатить '+mname;return;}
     if(data&&data.already){ msg('У вас уже есть доступ ✓',true); return; }
     $('go').disabled=false; $('got').textContent='Оплатить '+mname;
     msg((data&&data.error)||'Онлайн-оплата скоро будет доступна. Пока доступ можно получить по коду — напишите на chinesetarabarshchina@gmail.com');

@@ -87,6 +87,11 @@ footer a{color:var(--muted)}
     <div class="lbl">К оплате</div>
     <div class="price" id="price">—</div>
     <div class="once">Разовый платёж · доступ навсегда</div>
+    <div id="promo-box" hidden style="margin:12px 0">
+      <label for="promo-input" class="lbl">Промокод</label>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:6px"><input id="promo-input" maxlength="32" autocomplete="off" placeholder="Введите код" style="min-width:0;flex:1;padding:8px;font:inherit;color:var(--ink);background:var(--bg);border:1px solid var(--line)"><button id="promo-apply" type="button" class="btn2" style="width:auto;margin:0">Применить</button></div>
+      <div id="promo-info" aria-live="polite" style="font-size:.9rem;margin-top:6px"></div>
+    </div>
     <div class="row"><span>Аккаунт</span><span id="acc">—</span></div>
     <div class="lbl" style="margin-top:14px">Способ оплаты</div>
     <div class="methods">
@@ -120,6 +125,12 @@ function msg(t,ok){const m=$('msg');m.className='msg '+(ok?'ok':'err');m.textCon
   if(!bookId){ $('title').textContent='Книга не найдена'; return; }
   const {data:b}=await sb.from('books').select('id,title,author,cover,price').eq('id',bookId).maybeSingle();
   if(!b){ $('title').textContent='Книга не найдена'; return; }
+  try{
+    const day=new Date().toISOString().slice(0,10);let s;
+    try{s=JSON.parse(sessionStorage.getItem('catalog-session')||'null');}catch(_){}
+    if(!s||s.day!==day){s={day,id:crypto.randomUUID()};try{sessionStorage.setItem('catalog-session',JSON.stringify(s));}catch(_){}}
+    sb.rpc('record_catalog_event',{p_book:bookId,p_session:s.id,p_stage:'checkout'}).then(()=>{}).catch(()=>{});
+  }catch(_){} 
   document.title='Оплата: '+b.title+' — Китайская тарабарщина';
   $('title').textContent=b.title; $('title').classList.remove('skel');
   $('author').textContent=b.author||'';
@@ -130,10 +141,38 @@ function msg(t,ok){const m=$('msg');m.className='msg '+(ok?'ok':'err');m.textCon
   $('acc').textContent=session.user.email;
   const {data:has}=await sb.from('book_access').select('book_id').eq('user_id',session.user.id).eq('book_id',bookId).maybeSingle();
   if(has){ msg('У вас уже есть доступ к этой книге ✓',true); $('go').style.display='none'; return; }
+  let applied='',amount=Number(b.price),busy=false,quoteRequest=0;
+  const priceText=v=>Number(v).toLocaleString('ru-RU',{maximumFractionDigits:2})+' ₽';
+  const resetPromo=()=>{quoteRequest++;applied='';amount=Number(b.price);$('price').textContent=priceText(amount);$('promo-info').textContent='';};
+  $('promo-box').hidden=false;
+  $('promo-input').oninput=()=>{resetPromo();if(!busy)$('go').disabled=!!$('promo-input').value.trim();};
+  $('promo-apply').onclick=async()=>{
+    if(busy)return;
+    const code=$('promo-input').value.trim().toUpperCase();
+    resetPromo();if(!code){$('go').disabled=false;return;}
+    const seq=quoteRequest;
+    $('go').disabled=true;$('promo-apply').disabled=true;
+    try{
+      const {data,error}=await sb.rpc('quote_promo',{p_book:bookId,p_code:code});
+      if(seq!==quoteRequest)return;
+      if(error||!data||data.error||!data.code||!Number.isFinite(Number(data.amount)))throw new Error(data?.error||'Не удалось проверить промокод');
+      applied=data.code;amount=Number(data.amount);
+      $('price').textContent=priceText(amount);
+      $('promo-info').textContent='Скидка '+data.percent+'% · обычная цена '+priceText(data.original_amount);
+      $('go').disabled=false;
+    }catch(e){if(seq===quoteRequest)$('promo-info').textContent=e.message;}
+    finally{$('promo-apply').disabled=false;}
+  };
   $('go').disabled=false;
   $('go').onclick=async()=>{
+    if(busy||($('promo-input').value.trim()&&!applied))return;
+    busy=true;$('promo-input').disabled=true;$('promo-apply').disabled=true;
     $('go').disabled=true; $('got').textContent='Создаём платёж…';
-    const {data,error}=await sb.functions.invoke('platega-create',{body:{book_id:bookId,method,return_url:home}});
+    let data,error;
+    try{({data,error}=await sb.functions.invoke('platega-create',{body:{book_id:bookId,method,return_url:home,promo_code:applied||null,expected_amount:amount}}));}
+    catch(e){error=e;}
+    finally{busy=false;$('promo-input').disabled=false;$('promo-apply').disabled=false;}
+    if(error&&error.context?.json){try{data=await error.context.json();}catch(_){}}
     if(data&&data.redirect){try{const u=new URL(data.redirect);if(u.protocol==='https:'&&!u.username&&!u.password){location.assign(u.href);return;}}catch(_){}msg('Некорректная ссылка оплаты.');$('go').disabled=false;$('got').textContent='Оплатить '+mname;return;}
     if(data&&data.already){ msg('У вас уже есть доступ ✓',true); return; }
     $('go').disabled=false; $('got').textContent='Оплатить '+mname;

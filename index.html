@@ -1660,6 +1660,21 @@
           <button class="btn-plain filled" onclick="saveProfile()">Сохранить</button>
           <button class="btn-plain" onclick="logout()">Выйти</button>
         </div>
+        <div id="admin-mfa-panel" style="display:none;margin-top:24px;padding:16px;border:1px solid var(--divider)">
+          <div class="section-tag">Безопасность администратора</div>
+          <p id="admin-mfa-status" style="color:var(--muted)">Проверка двухфакторной защиты…</p>
+          <button class="btn-plain" id="admin-mfa-enroll" style="display:none" onclick="enrollAdminMfa()">Подключить приложение-аутентификатор</button>
+          <div id="admin-mfa-setup" style="display:none;margin-top:12px">
+            <p>Отсканируйте QR-код в приложении для двухфакторной аутентификации. Не передавайте код настройки другим людям.</p>
+            <img id="admin-mfa-qr" alt="QR-код настройки" style="max-width:180px;background:white;padding:8px;display:none">
+            <p id="admin-mfa-secret" style="overflow-wrap:anywhere;user-select:all"></p>
+          </div>
+          <div id="admin-mfa-verify" style="display:none;margin-top:12px">
+            <div class="form-group"><label for="admin-mfa-code">Шестизначный код из приложения</label><input id="admin-mfa-code" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="000000"></div>
+            <button class="btn-plain filled" id="admin-mfa-confirm" onclick="verifyAdminMfa()">Подтвердить</button>
+          </div>
+          <div id="admin-mfa-msg" style="margin-top:8px" aria-live="polite"></div>
+        </div>
       </div>
     </div>
   </div>
@@ -2649,6 +2664,91 @@ function renderProfile(){
   document.getElementById('profile-password').value='';
   const big=document.getElementById('profile-avatar-big');
   big.innerHTML=safeImg(currentUser.avatar)?'<img src="'+safeImg(currentUser.avatar)+'">':esc((currentUser.nickname||currentUser.email||'?')[0].toUpperCase());
+  renderAdminMfa();
+}
+let _adminMfaFactor=null;
+function resetAdminMfaSetup(){
+  _adminMfaFactor=null;
+  const qr=document.getElementById('admin-mfa-qr');
+  qr.removeAttribute('src');qr.style.display='none';
+  document.getElementById('admin-mfa-secret').textContent='';
+  document.getElementById('admin-mfa-setup').style.display='none';
+  document.getElementById('admin-mfa-verify').style.display='none';
+  document.getElementById('admin-mfa-code').value='';
+}
+async function renderAdminMfa(){
+  const panel=document.getElementById('admin-mfa-panel');
+  if(!panel)return;
+  resetAdminMfaSetup();
+  const status=document.getElementById('admin-mfa-status'),enroll=document.getElementById('admin-mfa-enroll');
+  panel.style.display=currentUser&&currentUser.role==='admin'?'':'none';
+  if(panel.style.display==='none')return;
+  const uid=currentUser.uid;
+  enroll.style.display='none';
+  status.textContent='Проверка двухфакторной защиты…';
+  try{
+    const [factors,assurance]=await Promise.all([sb.auth.mfa.listFactors(),sb.auth.mfa.getAuthenticatorAssuranceLevel()]);
+    if(!currentUser||currentUser.uid!==uid)return;
+    if(factors.error||assurance.error)throw new Error('Не удалось проверить двухфакторную защиту');
+    const verified=(factors.data?.totp||[]).find(x=>x.status==='verified');
+    if(verified){
+      if(assurance.data?.currentLevel==='aal2'){
+        status.textContent='Двухфакторная защита включена. Текущий вход подтверждён.';
+      }else{
+        status.textContent='Для управления сайтом подтвердите вход кодом из приложения.';
+        _adminMfaFactor=verified.id;
+        document.getElementById('admin-mfa-verify').style.display='';
+      }
+    }else{
+      status.textContent='Двухфакторная защита ещё не настроена. Рекомендуется подключить её для административного аккаунта.';
+      enroll.style.display='';
+    }
+  }catch(e){status.textContent='Не удалось проверить настройку защиты. Обновите страницу.';}
+}
+async function enrollAdminMfa(){
+  if(!currentUser||currentUser.role!=='admin')return;
+  const btn=document.getElementById('admin-mfa-enroll'),msg=document.getElementById('admin-mfa-msg');
+  btn.disabled=true;
+  try{
+    const {data:existing,error:listError}=await sb.auth.mfa.listFactors();
+    if(listError)throw listError;
+    if((existing?.totp||[]).some(x=>x.status==='verified')){await renderAdminMfa();return;}
+    // Only remove incomplete TOTP enrollment for this same signed-in account.
+    for(const f of existing?.all||[]){
+      if(f.factor_type==='totp'&&f.status==='unverified'){
+        const {error}=await sb.auth.mfa.unenroll({factorId:f.id});if(error)throw error;
+      }
+    }
+    const {data,error}=await sb.auth.mfa.enroll({factorType:'totp',friendlyName:'Китайская тарабарщина'});
+    if(error)throw error;
+    if(!data?.id||!data?.totp?.secret)throw new Error('Настройка не получена');
+    _adminMfaFactor=data.id;
+    const qr=document.getElementById('admin-mfa-qr');
+    if(typeof data.totp.qr_code==='string'&&data.totp.qr_code.startsWith('data:image/')){
+      qr.src=data.totp.qr_code;qr.style.display='';
+    }
+    document.getElementById('admin-mfa-secret').textContent='Ключ настройки: '+data.totp.secret;
+    document.getElementById('admin-mfa-setup').style.display='';
+    document.getElementById('admin-mfa-verify').style.display='';
+    btn.style.display='none';msg.textContent='';
+  }catch(e){showMsg(msg,'Не удалось подключить защиту: '+(e.message||'ошибка'),'error');}
+  finally{btn.disabled=false;}
+}
+async function verifyAdminMfa(){
+  if(!currentUser||currentUser.role!=='admin'||!_adminMfaFactor)return;
+  const btn=document.getElementById('admin-mfa-confirm'),msg=document.getElementById('admin-mfa-msg');
+  const code=document.getElementById('admin-mfa-code').value.trim();
+  if(!/^\d{6}$/.test(code)){showMsg(msg,'Введите шесть цифр.','error');return;}
+  btn.disabled=true;
+  try{
+    const {error}=await sb.auth.mfa.challengeAndVerify({factorId:_adminMfaFactor,code});
+    if(error)throw error;
+    resetAdminMfaSetup();
+    await renderAdminMfa();
+    showMsg(msg,'Двухфакторный вход подтверждён. Можно открыть админку.','success');
+    renderNav();renderWorksGrid();
+  }catch(e){showMsg(msg,'Код не принят. Проверьте код и время на устройстве.','error');}
+  finally{btn.disabled=false;}
 }
 async function saveProfile(){
   const nick=document.getElementById('profile-nickname').value.trim();
@@ -3894,6 +3994,8 @@ async function testSupabaseConnection(){
 }
 async function initAdminPage(){
   if(!currentUser||currentUser.role!=='admin'){showPage('main');return;}
+  const {data:allowed,error}=await sb.rpc('is_admin');
+  if(error||allowed!==true){showPage('profile');renderProfile();_alert('Подтвердите двухфакторный вход для доступа к админке.');return;}
   populateAdminBookSelect(); renderAdminChapters(); renderAdminBooks();
   renderAdminBlogList(); renderAdminComments(); renderAdminUsers(); loadAdminTexts(); renderAdminTypos();
 }

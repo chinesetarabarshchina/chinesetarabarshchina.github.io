@@ -129,7 +129,7 @@ function msg(t,ok){const m=$('msg');m.className='msg '+(ok?'ok':'err');m.textCon
   try{
     let choice='';try{choice=localStorage.getItem('catalog-analytics')||sessionStorage.getItem('catalog-analytics')||'';}catch(_){}
     if(choice!=='yes')throw new Error('analytics disabled');
-    const day=new Date().toISOString().slice(0,10);let s;
+    const day=new Date(Date.now()+10800000).toISOString().slice(0,10);let s;
     try{s=JSON.parse(sessionStorage.getItem('catalog-session')||'null');}catch(_){}
     if(!s||s.day!==day){s={day,id:crypto.randomUUID()};try{sessionStorage.setItem('catalog-session',JSON.stringify(s));}catch(_){}}
     checkoutSession=s.id;

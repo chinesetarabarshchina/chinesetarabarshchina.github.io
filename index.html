@@ -1464,6 +1464,10 @@
 <div class="form-group"><label for="catalog-translator">Переводчик</label><select id="catalog-translator" onchange="renderWorksGrid()"><option value="">Все переводчики</option></select></div>
 <div class="form-group"><label for="catalog-access">Доступ</label><select id="catalog-access" onchange="renderWorksGrid()"><option value="">Все работы</option><option value="free">Бесплатные</option><option value="preview">С бесплатным отрывком</option><option value="paid">Закрытые</option></select></div>
 <button class="btn-plain" onclick="resetCatalogFilters()" style="align-self:center">Сбросить</button>
+</div><div style="font-size:.85rem;color:var(--muted);margin:8px 0 16px;display:flex;flex-wrap:wrap;align-items:center;gap:8px">
+<span id="catalog-analytics-note">Статистика посещений — по выбору читателя.</span>
+<button class="btn-plain" id="catalog-analytics-yes" onclick="setCatalogAnalytics('yes')">Разрешить</button>
+<button class="btn-plain" id="catalog-analytics-no" onclick="setCatalogAnalytics('no')">Не собирать</button>
 </div><div class="works-grid" id="works-grid"></div>
 
       <div style="display:flex;gap:14px;flex-wrap:wrap;margin-top:32px"><a href="https://t.me/tarabarshinachina" class="btn" target="_blank" style="margin:0">Все переводы в Telegram →</a><a class="btn" onclick="showSection('support')" style="margin:0;border-color:var(--gold);color:var(--gold)">Читать раньше всех ✦</a></div>
@@ -1921,7 +1925,7 @@
 <div class="modal-overlay" id="privacy-modal" onclick="if(event.target===this)this.classList.remove('active')">
   <div class="modal-box" style="max-width:720px;max-height:85vh;overflow:auto;text-align:left">
     <button class="modal-close" onclick="document.getElementById('privacy-modal').classList.remove('active')">✕</button>
-    <h2>Политика конфиденциальности</h2><p style="color:var(--muted)">11 ноября 2026</p>
+    <h2>Политика конфиденциальности</h2><p style="color:var(--muted)">11 декабря 2026</p>
     <div class="legal-text" style="font-size:0.9rem;line-height:1.6"><p>Политика конфиденциальности регулирует сбор, использование и защиту информации пользователей сервиса. Собираются идентификаторы аккаунта, техническая информация и история взаимодействий. Данные используются для обеспечения работы сервиса, связи с пользователем и анализа. Передача информации третьим лицам возможна только в законодательно установленных случаях или с согласия пользователя. Хранение данных осуществляется в течение необходимого срока, их защита — в разумных пределах. Пользователь самостоятельно несёт ответственность за риски, связанные с передачей данных. Администрация вправе вносить изменения в Политику без уведомления — согласие считается принятым при дальнейшем использовании сервиса.</p>
 <h3 style="margin:18px 0 6px">1. Общие положения</h3>
 <p>1.1. Настоящая Политика конфиденциальности (далее — «Политика») регулирует порядок обработки и защиты информации, которую Пользователь передаёт при использовании сервиса «Китайская тарабарщина» (https://chinesetarabarshchina.github.io/) (далее — «Сервис»).</p>
@@ -1931,6 +1935,7 @@
 <p>идентификаторы аккаунта (логин, ID, никнейм и т.п.);</p>
 <p>техническую информацию (IP-адрес, данные о браузере, устройстве и операционной системе);</p>
 <p>историю взаимодействий с Сервисом.</p>
+<p>2.3. По выбору Пользователя в каталоге может собираться статистика открытий произведений, чтения и переходов к оплате. Для этого используется случайный идентификатор сессии, дата, номер произведения и вид события. При покупке идентификатор может связываться с записью платежа для подсчёта конверсии. Сырые события предназначены для анализа за последние 90 дней; платёжные записи сохраняются отдельно. Для ограничения злоупотреблений используются технические данные, включая идентификатор аккаунта либо хеш сетевого адреса. Разрешение на статистику можно отключить в каталоге; чтение и оплата останутся доступны. Отказ не удаляет уже записанные события.</p>
 <p>2.2. Сервис не требует от Пользователя предоставления паспортных данных, документов, фотографий или другой личной информации, кроме минимально необходимой для работы.</p>
 <h3 style="margin:18px 0 6px">3. Использование информации</h3>
 <p>3.1. Сервис может использовать полученную информацию исключительно для:</p>
@@ -2041,7 +2046,7 @@
 </div>
 
 <!-- Supabase SDK -->
-<script src="site-boot.js?v=20261211-1" defer></script>
+<script src="site-boot.js?v=20261211-2" defer></script>
 
 <!-- ══════════════ TYPO MODAL ══════════════ -->
 <div class="modal-overlay" id="typo-modal" onclick="if(event.target===this)closeTypoModal()">

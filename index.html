@@ -1744,6 +1744,7 @@
       <div class="form-group"><label>Описание</label><textarea id="admin-book-desc" style="min-height:100px" placeholder="Описание для модального окна..."></textarea></div>
       <div class="form-group"><label>Обложка (URL изображения, необязательно)</label><input type="text" id="admin-book-cover" placeholder="https://..."></div>
       <div class="form-group"><label>Цена доступа, ₽ (пусто — не продаётся)</label><input type="number" min="1" id="admin-book-price" placeholder="299"></div>
+      <div class="form-group"><label for="admin-book-free-chapters">Бесплатные первые главы</label><input type="number" min="0" max="100000" step="1" id="admin-book-free-chapters" value="0" placeholder="0"><small style="display:block;color:var(--muted);margin-top:5px">0 — без ознакомительного отрывка. Для закрытого произведения первые N опубликованных глав открыты бесплатно; остальные — после покупки или ввода кода.</small></div>
       <div class="form-group" style="border:1px solid var(--border);border-radius:8px;padding:12px">
         <label style="display:flex;align-items:center;gap:8px;cursor:pointer"><input type="checkbox" id="admin-book-access-enabled" style="width:auto"> Закрыть главы кодом доступа</label>
         <div style="margin-top:10px"><label>Код доступа</label><input type="text" id="admin-book-access-code" placeholder="Например: sword2024"></div>
@@ -2193,7 +2194,7 @@ function getChapters(bookId){
   const chapters=getData('chapters',[]);
   const adm=currentUser&&currentUser.role==='admin';
   const arr=chapters.filter(c=>String(c.book_id)===String(bookId)&&(adm||!isScheduled(c)));
-  return arr.sort((a,b)=>(a.order||0)-(b.order||0));
+  return arr.sort((a,b)=>(a.order||0)-(b.order||0)||(String(a.id)<String(b.id)?-1:String(a.id)>String(b.id)?1:0));
 }
 
 function isScheduled(ch){ return !!(ch&&ch.publish_at&&new Date(ch.publish_at).getTime()>Date.now()); }
@@ -2201,7 +2202,8 @@ function fmtDateTime(iso){ try{return new Date(iso).toLocaleString('ru-RU',{day:
 function toLocalInput(iso){ if(!iso)return ''; const d=new Date(iso); const z=n=>String(n).padStart(2,'0'); return d.getFullYear()+'-'+z(d.getMonth()+1)+'-'+z(d.getDate())+'T'+z(d.getHours())+':'+z(d.getMinutes()); }
 // ═══ ЗАГРУЗКА ДАННЫХ ═════════════════════════
 // access_code больше не запрашивается — проверка идёт через RPC check_book_code
-const BOOK_COLS='id,badge,title,author,genre,meta,tags,desc,cover,access_enabled,price';
+const BOOK_COLS_BASE='id,badge,title,author,genre,meta,tags,desc,cover,access_enabled,price';
+const BOOK_COLS=BOOK_COLS_BASE+',free_chapters';
 function showLoadError(err){
   const el=document.getElementById('global-err'); if(!el) return;
   el.innerHTML='Не удалось загрузить данные ('+esc(err)+'). <button onclick="location.reload()" style="margin-left:8px;background:#f5ead6;color:#8b1a1a;border:none;padding:4px 12px;cursor:pointer;font-family:inherit">Повторить</button>';
@@ -2311,7 +2313,13 @@ async function loadSiteData(){
       return {data:all, error:null};
     };
 
-    const booksP = safeFetch(SUPABASE_URL+'/rest/v1/books?select='+BOOK_COLS+'&order=id');
+    const booksP = (async()=>{
+      const res=await safeFetch(SUPABASE_URL+'/rest/v1/books?select='+BOOK_COLS+'&order=id');
+      if(res.error&&/free_chapters/i.test(String(res.error))){
+        return safeFetch(SUPABASE_URL+'/rest/v1/books?select='+BOOK_COLS_BASE+'&order=id');
+      }
+      return res;
+    })();
     // книги отрисовываем, как только пришли — не ждём главы и блог
     booksP.then(res=>{
       if(res.data){ _cache['books']=res.data; renderWorksGrid(); hideLoadError(); if(_firstLoad){ _firstLoad=false; hideLoading(); } }
@@ -2796,8 +2804,9 @@ function openBookModal(id){
     progHtml+
     '<div class="modal-actions">'+
       continueBtn(b.id,'btn-plain filled')+
+      (!getLastChapId(b.id)&&!isAdmin&&!isBookUnlocked(b.id)&&freePreviewCount(b.id)>0&&getChapters(b.id).length?'<button class="btn-plain filled" onclick="closeBookModal();_navStack.length=0;_navStack.push({type:\'main\'});openChapter('+b.id+',0)">Читать бесплатно</button>':'')+
       (currentUser?subBtn(b.id):'')+
-      '<button class="btn-plain'+(getLastChapId(b.id)?'':' filled')+'" onclick="closeBookModal();_navStack.length=0;openBookDetail('+b.id+')">Все главы</button>'+
+      '<button class="btn-plain'+(getLastChapId(b.id)||(!isAdmin&&!isBookUnlocked(b.id)&&freePreviewCount(b.id)>0&&getChapters(b.id).length)?'':' filled')+'" onclick="closeBookModal();_navStack.length=0;openBookDetail('+b.id+')">Все главы</button>'+
       '<button class="btn-plain" onclick="toggleSave('+b.id+');closeBookModal()">'+(saved?'✕ Убрать':'+ Сохранить')+'</button>'+
       (isAdmin?'<button class="btn-plain" onclick="adminEditBookForm('+b.id+');closeBookModal()">✎ Ред.</button>':'')+
     '</div>';
@@ -2851,6 +2860,26 @@ function getBookCode(bookId){ try{ return (JSON.parse(localStorage.getItem('_boo
 function setBookCode(bookId,code){ try{ const m=JSON.parse(localStorage.getItem('_bookCodes')||'{}'); m[String(bookId)]=code; localStorage.setItem('_bookCodes',JSON.stringify(m)); }catch(_){} }
 function getUnlockedBooks(){
   try{return JSON.parse(localStorage.getItem('_unlockedBooks')||'{}');}catch(_){return {};}
+}
+function freePreviewCount(bookId){
+  const b=getData('books',[]).find(x=>String(x.id)===String(bookId));
+  const n=Number(b&&b.free_chapters);
+  return b&&b.access_enabled&&Number.isSafeInteger(n)&&n>0?Math.min(n,100000):0;
+}
+function isFreePreviewChapter(bookId,chapIdx){
+  const n=freePreviewCount(bookId);
+  const chapters=getChapters(bookId),ch=chapters[chapIdx];
+  if(!n||!ch||isScheduled(ch))return false;
+  const published=chapters.filter(c=>!isScheduled(c));
+  const rank=published.findIndex(c=>String(c.id)===String(ch.id));
+  return rank>=0&&rank<n;
+}
+function firstLockedChapter(bookId){
+  if((currentUser&&currentUser.role==='admin')||isBookUnlocked(bookId))return -1;
+  return getChapters(bookId).findIndex((ch,i)=>!isScheduled(ch)&&!isFreePreviewChapter(bookId,i));
+}
+function previewPurchaseButton(bookId,idx,label){
+  return '<button class="btn-plain filled" onclick="openChapter('+Number(bookId)+','+idx+')">'+esc(label)+'</button>';
 }
 function isBookUnlocked(bookId){
   const b=getData('books',[]).find(x=>String(x.id)===String(bookId));
@@ -2934,7 +2963,7 @@ async function submitAccessCode(){
 function openBookDetail(bookId){
   const b0=getData('books',[]).find(x=>String(x.id)===String(bookId)); if(!b0)return;
   const isAdmin0=currentUser&&currentUser.role==='admin';
-  if(!isAdmin0 && !isBookUnlocked(bookId)){
+  if(!isAdmin0 && !isBookUnlocked(bookId) && !freePreviewCount(bookId)){
     requireBookAccess(bookId, ()=>_openBookDetailInner(bookId));
     return;
   }
@@ -2957,7 +2986,8 @@ function renderBookHeader(b){
     '<button class="btn-plain" onclick="goBack()" style="margin-bottom:16px">← Назад</button>'+
     '<div class="section-tag">Произведение</div><h2>'+esc(b.title)+'</h2>'+
     '<p style="color:var(--muted);font-style:italic">'+esc(b.author)+'</p>'+
-    (b.access_enabled?'<p style="color:var(--gold);font-size:0.82rem;margin-top:4px">🔒 Главы закрыты кодом доступа</p>':'')+
+    (b.access_enabled?'<p style="color:var(--gold);font-size:0.82rem;margin-top:4px">'+(isAdmin||isBookUnlocked(b.id)?'Полный доступ открыт':(freePreviewCount(b.id)?'Первые '+Math.min(freePreviewCount(b.id),getChapters(b.id).filter(c=>!isScheduled(c)).length)+' гл. бесплатно · далее полный доступ':'🔒 Главы закрыты кодом доступа'))+'</p>':'')+
+    (!isAdmin&&!isBookUnlocked(b.id)&&freePreviewCount(b.id)>0&&firstLockedChapter(b.id)>=0?'<div style="margin-top:12px">'+previewPurchaseButton(b.id,firstLockedChapter(b.id),b.price?'Открыть все главы · '+Number(b.price).toLocaleString('ru-RU')+' ₽':'Открыть все главы')+'</div>':'')+
     '<div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:10px">'+continueBtn(b.id,'btn-plain filled')+(currentUser?subBtn(b.id):'')+
     (isAdmin?'<button class="btn-plain" onclick="showPage(\'admin\');initAdminPage();switchAdminTab(\'chapters\')">+ Добавить главу</button>':'')+'</div>'+
     '<input type="text" id="chapters-search" placeholder="Поиск главы по названию или номеру…" value="'+esc(_chList.q||'')+'" oninput="chSearch(this.value)" style="width:100%;margin-top:22px;background:var(--form-bg);border:1px solid var(--divider);padding:10px 14px;font-family:\'EB Garamond\',serif;font-size:1rem;color:var(--ink);outline:none">';
@@ -3133,12 +3163,14 @@ function renderChaptersList(bookId){
       '<span class="chapter-link" onclick="openChapter('+bookId+','+idx+')" style="'+(idx<readCount?'color:var(--muted)':'')+'">' +
         esc(ch.title)+
         (isScheduled(ch)?'<span class="badge-new" style="background:var(--muted)">⏰ '+esc(fmtDateTime(ch.publish_at))+'</span>':(isNew(ch)?'<span class="badge-new">Новая</span>':''))+
+        (isFreePreviewChapter(bookId,idx)?' <span style="color:var(--gold);font-size:0.78rem;white-space:nowrap">Бесплатно</span>':(!isAdmin&&!isBookUnlocked(bookId)?' <span style="color:var(--muted);font-size:0.78rem;white-space:nowrap">🔒 Платная</span>':''))+
         (idx<readCount?' <span style="color:var(--gold);font-size:0.75rem">✓</span>':'')+
       '</span>'+
       '<span class="chapter-date">'+esc(ch.date)+'</span>'+
       (isAdmin?'<button class="btn-sm" onclick="adminEditChapterFromReader('+bookId+','+idx+')">✎</button>'+
                '<button class="btn-sm danger" onclick="adminDeleteChapter('+bookId+',\''+ch.id+'\')">✕</button>':'')+
-    '</li>').join(''):'<li style="color:var(--muted);padding:20px 0">Ничего не найдено.</li>';
+    '</li>'+
+    (!isAdmin&&!isBookUnlocked(bookId)&&isFreePreviewChapter(bookId,idx)&&firstLockedChapter(bookId)===idx+1?'<li style="display:block;padding:18px 0"><div class="locked-notice" style="margin:0"><p>Бесплатный отрывок заканчивается здесь.</p>'+previewPurchaseButton(bookId,idx+1,'Продолжить чтение →')+'</div></li>':'')).join(''):'<li style="color:var(--muted);padding:20px 0">Ничего не найдено.</li>';
   if(pages>1){
     let opts='';
     for(let i=0;i<pages;i++){ const a=i*CH_PAGE+1, z=Math.min((i+1)*CH_PAGE,items.length); opts+='<option value="'+i+'"'+(i===_chList.page?' selected':'')+'>'+(q?a+'–'+z:'Главы '+(items[i*CH_PAGE].idx+1)+'–'+(items[z-1].idx+1))+'</option>'; }
@@ -3193,7 +3225,8 @@ function rsFF(v){ RS.fontFamily=v; applyRS(); }
 // ═══ CHAPTER READER ═══════════════════════════
 async function openChapter(bookId,chapIdx){
   const isAdmin0=currentUser&&currentUser.role==='admin';
-  if(!isAdmin0 && !isBookUnlocked(bookId)){
+  if(!getChapters(bookId)[chapIdx])return;
+  if(!isAdmin0 && !isBookUnlocked(bookId) && !isFreePreviewChapter(bookId,chapIdx)){
     requireBookAccess(bookId, ()=>openChapter(bookId,chapIdx));
     return;
   }
@@ -3206,8 +3239,7 @@ async function _openChapterInner(bookId,chapIdx){
   const ch=chs[chapIdx]; if(!ch)return;
   const isAdmin=currentUser&&currentUser.role==='admin';
 
-  markRead(bookId,chapIdx,ch.id);
-
+  document.getElementById('chapter-nav').innerHTML='';
   document.getElementById('chapter-header').innerHTML=
     '<button class="btn-plain" onclick="goBack()" style="margin-bottom:16px">← К списку глав</button>'+
     '<div class="section-tag">'+esc(b?b.title:'')+'</div>'+
@@ -3241,7 +3273,7 @@ async function _openChapterInner(bookId,chapIdx){
   document.getElementById('chapter-content').innerHTML='<p style="color:var(--muted)">Загрузка...</p>';
   const _rpc = await sb.rpc('get_chapter_text',{p_chapter_id:String(ch.id),p_code:getBookCode(bookId)});
   const chErr=_rpc.error; const chFull=Array.isArray(_rpc.data)?_rpc.data[0]:_rpc.data;
-  if(chErr&&/no_access/.test(chErr.message||'')){ try{const u=getUnlockedBooks();delete u[String(bookId)];localStorage.setItem('_unlockedBooks',JSON.stringify(u));}catch(_){} requireBookAccess(bookId,()=>openChapter(bookId,chapIdx)); return; }
+  if((chErr&&/no_access/.test(chErr.message||''))||(chFull&&chFull.text==='__NO_ACCESS__')){ try{const u=getUnlockedBooks();delete u[String(bookId)];localStorage.setItem('_unlockedBooks',JSON.stringify(u));}catch(_){} requireBookAccess(bookId,()=>openChapter(bookId,chapIdx)); return; }
   if(chErr){
     console.error('chapter text load error:', chErr);
     // Если RLS блокирует — предлагаем войти, иначе показываем ошибку
@@ -3281,6 +3313,7 @@ async function _openChapterInner(bookId,chapIdx){
     showPageRaw('chapter');
     return;
   }
+  markRead(bookId,chapIdx,ch.id);
   const fullText = chFull.text;
   const imgHtml = chFull.img ? '<img src="'+esc(chFull.img)+'" class="chapter-img" alt="">' : '';
   const paras=(fullText||'').split('\n\n').map(p=>p.trim()).filter(Boolean);
@@ -3309,9 +3342,11 @@ async function _openChapterInner(bookId,chapIdx){
   setTimeout(()=>restoreReadPos(bookId,ch.id),60);
 
   const nav=document.getElementById('chapter-nav');
+  const previewEnd=!isAdmin&&!isBookUnlocked(bookId)&&isFreePreviewChapter(bookId,chapIdx)&&firstLockedChapter(bookId)===chapIdx+1;
   nav.innerHTML=
     (chapIdx>0?'<button class="btn-plain" onclick="openChapter('+bookId+','+(chapIdx-1)+')">← Предыдущая</button>':'<span></span>')+
-    (chapIdx<chs.length-1?'<button class="btn-plain filled" onclick="openChapter('+bookId+','+(chapIdx+1)+')">Следующая →</button>':'');
+    (previewEnd?'<div style="text-align:right"><p style="color:var(--muted);font-size:0.9rem;margin:0 0 8px">Вы прочитали бесплатный отрывок.</p>'+previewPurchaseButton(bookId,chapIdx+1,'Продолжить чтение →')+(b&&b.price?'<p style="color:var(--muted);font-size:0.85rem;margin:6px 0 0">Полный доступ: '+esc(Number(b.price).toLocaleString('ru-RU'))+' ₽</p>':'')+'</div>':
+    (chapIdx<chs.length-1?'<button class="btn-plain filled" onclick="openChapter('+bookId+','+(chapIdx+1)+')">Следующая →</button>':''));
 
   const key=bookId+'_'+ch.id;
   loadCommentsForChapter(key, bookId, ch.id);
@@ -4146,17 +4181,19 @@ async function adminSaveBook(){
   const tags=f('admin-book-tags');
   const access_enabled=document.getElementById('admin-book-access-enabled').checked;
   const price=Number(f('admin-book-price'))||null;
+  const free_chapters=Number(f('admin-book-free-chapters')||'0');
   const access_code=f('admin-book-access-code');
   const msg=document.getElementById('admin-books-msg');
   if(!title){showMsg(msg,'Введите название.','error');return;}
+  if(!Number.isSafeInteger(free_chapters)||free_chapters<0||free_chapters>100000){showMsg(msg,'Укажите целое число бесплатных глав от 0 до 100000.','error');return;}
   if(access_enabled && !access_code && !editingBookId){showMsg(msg,'Введите код доступа или отключите замок.','error');return;}
   const codePatch = access_code ? {access_code} : (access_enabled ? {} : {access_code:null});
   const books=getData('books',[]);
   if(editingBookId){
-    const {error}=await sbUpdate('books',{badge,title,author,genre,meta,tags,desc,cover:cover||null,access_enabled,price,...codePatch},'id',editingBookId);
+    const {error}=await sbUpdate('books',{badge,title,author,genre,meta,tags,desc,cover:cover||null,access_enabled,price,free_chapters,...codePatch},'id',editingBookId);
     if(error){showMsg(msg,'Ошибка: '+error.message,'error');return;}
     const i=books.findIndex(b=>String(b.id)===String(editingBookId));
-    if(i!==-1) books[i]={...books[i],badge,title,author,genre,meta,tags,desc,cover:cover||null,access_enabled};
+    if(i!==-1) books[i]={...books[i],badge,title,author,genre,meta,tags,desc,cover:cover||null,access_enabled,price,free_chapters};
     _cache['books']=books;
     try{const sc=JSON.parse(localStorage.getItem('_siteCache')||'{}');sc.books=books;localStorage.setItem('_siteCache',JSON.stringify(sc));}catch(_){}
     showMsg(msg,'Обновлено!','success');
@@ -4167,7 +4204,7 @@ async function adminSaveBook(){
     const {data,error}=await sbFetch('books?select='+BOOK_COLS,{
       method:'POST',
       headers:{'Prefer':'return=representation'},
-      body:JSON.stringify({id:newId,badge,title,author,genre,meta,tags,desc,cover:cover||null,access_enabled,price,access_code:access_code||null})
+      body:JSON.stringify({id:newId,badge,title,author,genre,meta,tags,desc,cover:cover||null,access_enabled,price,free_chapters,access_code:access_code||null})
     });
     const insertedBook=Array.isArray(data)?data[0]:data;
     if(!error && insertedBook){ books.push(insertedBook); showMsg(msg,'Добавлено!','success'); }
@@ -4187,6 +4224,7 @@ function adminEditBookForm(id){
   document.getElementById('admin-book-cover').value=b.cover||'';
   document.getElementById('admin-book-access-enabled').checked=!!b.access_enabled;
   document.getElementById('admin-book-price').value=b.price||'';
+  document.getElementById('admin-book-free-chapters').value=Number(b.free_chapters)||0;
   document.getElementById('admin-book-access-code').value='';
   document.getElementById('admin-book-access-code').placeholder=b.access_enabled?'Оставьте пустым, чтобы не менять':'Например: sword2024';
   editingBookId=id;
@@ -4199,6 +4237,7 @@ function adminCancelBookEdit(){
   ['admin-book-badge','admin-book-title','admin-book-author','admin-book-genre','admin-book-meta','admin-book-tags','admin-book-desc','admin-book-cover','admin-book-access-code','admin-book-price']
     .forEach(id=>document.getElementById(id).value='');
   document.getElementById('admin-book-access-enabled').checked=false;
+  document.getElementById('admin-book-free-chapters').value='0';
   document.getElementById('btn-cancel-book-edit').style.display='none';
   document.getElementById('editing-book-label').textContent='';
 }
@@ -4211,7 +4250,7 @@ async function adminDeleteBook(id){
 }
 function renderAdminBooks(){
   document.getElementById('admin-books-list').innerHTML=getData('books',[]).map(b=>
-    '<li><span style="flex:1">'+(b.access_enabled?'🔒 ':'')+esc(b.title)+' <span style="color:var(--muted);font-size:0.8rem">· '+esc(b.author||'')+'</span></span>'+
+    '<li><span style="flex:1">'+(b.access_enabled?'🔒 ':'')+esc(b.title)+' <span style="color:var(--muted);font-size:0.8rem">· '+esc(b.author||'')+(b.access_enabled&&freePreviewCount(b.id)?' · Бесплатно: '+freePreviewCount(b.id)+' гл.':'')+'</span></span>'+
     '<div style="display:flex;gap:6px">'+
     '<button class="btn-sm" onclick="adminEditBookForm('+b.id+')">✎</button>'+
     '<button class="btn-sm danger" onclick="adminDeleteBook('+b.id+')">✕</button></div></li>').join('');

@@ -662,7 +662,7 @@
   .tg-action-row .btn-telegram:hover { background:#168ac2; }
   .tg-action-row .btn-boosty { box-shadow:none; }
   .catalog-telegram .btn { display:inline-flex; align-items:center; justify-content:center; gap:9px; }
-  .telegram-mark { width:22px; height:22px; display:inline-block; flex:0 0 22px; }
+  .catalog-telegram .svc-ico, .tg-action-row .svc-ico { flex-shrink:0; background-size:contain; background-repeat:no-repeat; }
   .analytics-choice { border:1px solid var(--divider); border-radius:3px; padding:12px 14px; margin:4px 0 20px; font-size:.85rem; color:var(--muted); line-height:1.45; }
   .analytics-choice p { margin:0 0 10px; }
   .analytics-actions { display:flex; flex-wrap:wrap; gap:8px; }
@@ -1532,7 +1532,7 @@
 <button type="button" class="btn-plain" onclick="setCatalogAnalytics('no')">Не собирать</button></div>
 </div><div class="works-grid" id="works-grid"></div>
 
-      <div class="catalog-telegram"><a href="https://t.me/tarabarshinachina" class="btn" target="_blank" rel="noopener noreferrer"><svg class="telegram-mark" viewBox="0 0 24 24" fill="none" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="11" fill="#229ED9"/><path fill="#fff" d="M5.2 11.6l13.1-5.1c.6-.2 1 .2.8.9l-2.2 10.1c-.2.7-.6.8-1.1.5l-3.4-2.5-1.6 1.6c-.2.2-.3.3-.6.3l.2-3.5 6.4-5.8c.3-.2-.1-.4-.4-.2l-7.9 5-3.4-1.1c-.7-.2-.7-.6.1-.9z"/></svg><span>Все переводы в Telegram</span></a></div>
+      <div class="catalog-telegram"><a href="https://t.me/tarabarshinachina" class="btn" target="_blank" rel="noopener noreferrer"><span class="svc-ico sm ico-telegram" aria-hidden="true"></span><span>Все переводы в Telegram</span></a></div>
     </div>
   </section>
 
@@ -1651,7 +1651,7 @@
     <div style="font-family:'Playfair Display',serif;font-size:1.3rem;color:var(--red);margin-bottom:12px;">Читай главы первым</div>
     <p style="font-size:0.95rem;color:var(--muted);margin-bottom:16px;">Свежие главы, обновления и новости переводов — всё в одном месте.</p>
     <div class="tg-action-row">
-      <a href="https://t.me/tarabarshinachina" class="btn-telegram" target="_blank" rel="noopener noreferrer"><svg class="telegram-mark" viewBox="0 0 24 24" fill="none" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="11" fill="#229ED9"/><path fill="#fff" d="M5.2 11.6l13.1-5.1c.6-.2 1 .2.8.9l-2.2 10.1c-.2.7-.6.8-1.1.5l-3.4-2.5-1.6 1.6c-.2.2-.3.3-.6.3l.2-3.5 6.4-5.8c.3-.2-.1-.4-.4-.2l-7.9 5-3.4-1.1c-.7-.2-.7-.6.1-.9z"/></svg><span>Telegram</span></a>
+      <a href="https://t.me/tarabarshinachina" class="btn-telegram" target="_blank" rel="noopener noreferrer"><span class="svc-ico sm ico-telegram" aria-hidden="true"></span><span>Telegram</span></a>
       <a href="https://boosty.to/tarabarshinachina" class="btn-boosty" target="_blank" rel="noopener noreferrer"><span class="svc-ico sm ico-boosty" style="border-radius:5px" aria-hidden="true"></span><span>Boosty</span></a>
     </div>
   </div>

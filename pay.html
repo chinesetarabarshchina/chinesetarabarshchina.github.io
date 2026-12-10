@@ -125,10 +125,12 @@ function msg(t,ok){const m=$('msg');m.className='msg '+(ok?'ok':'err');m.textCon
   if(!bookId){ $('title').textContent='Книга не найдена'; return; }
   const {data:b}=await sb.from('books').select('id,title,author,cover,price').eq('id',bookId).maybeSingle();
   if(!b){ $('title').textContent='Книга не найдена'; return; }
+  let checkoutSession=null;
   try{
     const day=new Date().toISOString().slice(0,10);let s;
     try{s=JSON.parse(sessionStorage.getItem('catalog-session')||'null');}catch(_){}
     if(!s||s.day!==day){s={day,id:crypto.randomUUID()};try{sessionStorage.setItem('catalog-session',JSON.stringify(s));}catch(_){}}
+    checkoutSession=s.id;
     sb.rpc('record_catalog_event',{p_book:bookId,p_session:s.id,p_stage:'checkout'}).then(()=>{}).catch(()=>{});
   }catch(_){} 
   document.title='Оплата: '+b.title+' — Китайская тарабарщина';
@@ -169,7 +171,7 @@ function msg(t,ok){const m=$('msg');m.className='msg '+(ok?'ok':'err');m.textCon
     busy=true;$('promo-input').disabled=true;$('promo-apply').disabled=true;
     $('go').disabled=true; $('got').textContent='Создаём платёж…';
     let data,error;
-    try{({data,error}=await sb.functions.invoke('platega-create',{body:{book_id:bookId,method,return_url:home,promo_code:applied||null,expected_amount:amount}}));}
+    try{({data,error}=await sb.functions.invoke('platega-create',{body:{book_id:bookId,method,return_url:home,promo_code:applied||null,expected_amount:amount,analytics_session:checkoutSession}}));}
     catch(e){error=e;}
     finally{busy=false;$('promo-input').disabled=false;$('promo-apply').disabled=false;}
     if(error&&error.context?.json){try{data=await error.context.json();}catch(_){}}

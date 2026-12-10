@@ -1839,11 +1839,13 @@
 </div>
 <div class="admin-pane" id="admin-pane-promos">
   <div class="section-tag">Промокоды и скидки</div>
-  <p>Многоразовый процентный промокод. Не открывает книгу без оплаты. Повторное сохранение кода меняет его условия для новых платежей.</p>
+  <p>Промокод даёт процентную скидку, но не открывает книгу без оплаты. Лимит считается по выданным платёжным ссылкам со скидкой (включая неоплаченные и отменённые). Оплаченные покупки отображаются отдельно. Повторное сохранение меняет условия для новых платежей.</p>
   <div class="form-group"><label>Промокод</label><input id="promo-code" maxlength="32" placeholder="WELCOME10"></div>
   <div class="form-group"><label>Скидка, %</label><input type="number" id="promo-percent" min="1" max="90" value="10"></div>
   <div class="form-group"><label>Произведение</label><select id="promo-book"></select></div>
   <div class="form-group"><label>Срок действия (МСК, UTC+3; пусто — бессрочно)</label><input type="datetime-local" id="promo-expires"></div>
+  <div class="form-group"><label for="promo-max-uses">Лимит активаций (пусто — без ограничений)</label><input type="number" id="promo-max-uses" min="1" max="1000000" step="1" placeholder="Например, 10"></div>
+  <label style="display:flex;align-items:center;gap:8px;margin:12px 0"><input type="checkbox" id="promo-enabled" checked style="width:auto"> Промокод активен</label>
   <button class="btn-plain filled" onclick="savePromo()">Сохранить промокод</button><div id="promo-list"></div>
 </div>
 <div class="admin-pane" id="admin-pane-translators">
@@ -2043,7 +2045,7 @@
 </div>
 
 <!-- Supabase SDK -->
-<script src="site-boot.js?v=20261211-2" defer></script>
+<script src="site-boot.js?v=20261211-3" defer></script>
 
 <!-- ══════════════ TYPO MODAL ══════════════ -->
 <div class="modal-overlay" id="typo-modal" onclick="if(event.target===this)closeTypoModal()">

@@ -58,6 +58,7 @@ h1{font-family:'Playfair Display',serif;font-weight:700;color:var(--red);font-si
 .skel{opacity:.5}
 footer{max-width:960px;margin:0 auto;padding:22px 16px 34px;border-top:1px solid var(--line);color:var(--muted);font-size:.85rem;display:flex;flex-wrap:wrap;gap:8px 20px;justify-content:space-between}
 footer a{color:var(--muted)}
+[hidden]{display:none!important}
 </style></head>
 <body>
 <script>try{var t=localStorage.getItem('theme');if(t==='dark')document.body.classList.add('dark')}catch(e){}</script>
@@ -116,19 +117,27 @@ footer a{color:var(--muted)}
 if(!window.supabase?.createClient){const m=document.getElementById('msg');if(m)m.textContent='Не удалось загрузить оплату. Откройте сайт в обычном браузере.';throw new Error('SDK unavailable');}
 const sb=window.supabase.createClient('https://dytcthyberbwhnyyiadg.supabase.co','eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImR5dGN0aHliZXJid2hueXlpYWRnIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzYxMDY0MjIsImV4cCI6MjA5MTY4MjQyMn0.kvEl7LTjx0YEsZ0BYaZSOKjyig8JaByqE7KRe6Fv9BM',{auth:{persistSession:true,autoRefreshToken:true}});
 const $=id=>document.getElementById(id);
+function readCatalogAnalyticsPreference(){
+ const valid=v=>v==='yes'||v==='no';
+ try{const v=window.localStorage.getItem('catalog-analytics');if(valid(v))return v;}catch(_){}
+ try{const m=document.cookie.match(/(?:^|;\s*)catalog_analytics=(yes|no)(?:;|$)/);if(m)return m[1];}catch(_){}
+ try{const v=window.sessionStorage.getItem('catalog-analytics');if(valid(v))return v;}catch(_){}
+ return '';
+}
+
 const bookId=Number(new URLSearchParams(location.search).get('book'));
 let method=2,mname='по СБП';
 document.querySelectorAll('.m').forEach(b=>b.onclick=()=>{document.querySelectorAll('.m').forEach(x=>x.classList.remove('on'));b.classList.add('on');method=Number(b.dataset.m);mname=b.dataset.n;$('goi').src=b.dataset.i;$('got').textContent='Оплатить '+mname;});
 const home=location.origin+location.pathname.replace(/pay\.html$/,'');
 function msg(t,ok){const m=$('msg');m.className='msg '+(ok?'ok':'err');m.textContent=t;}
 (async()=>{
-  if(!bookId){ $('title').textContent='Книга не найдена'; return; }
-  const {data:b}=await sb.from('books').select('id,title,author,cover,price').eq('id',bookId).maybeSingle();
-  if(!b){ $('title').textContent='Книга не найдена'; return; }
+  if(!Number.isSafeInteger(bookId)||bookId<=0){ $('title').textContent='Книга не найдена';$('title').classList.remove('skel');return; }
+  const {data:b,error:bookError}=await sb.from('books').select('id,title,author,cover,price,access_enabled').eq('id',bookId).maybeSingle();
+  if(bookError)throw new Error('Не удалось загрузить произведение. Проверьте подключение и обновите страницу.');
+  if(!b){ $('title').textContent='Книга не найдена';$('title').classList.remove('skel');return; }
   let checkoutSession=null;
   try{
-    let choice='';try{choice=localStorage.getItem('catalog-analytics')||sessionStorage.getItem('catalog-analytics')||'';}catch(_){}
-    if(choice!=='yes')throw new Error('analytics disabled');
+    if(readCatalogAnalyticsPreference()!=='yes')throw new Error('analytics disabled');
     const day=new Date(Date.now()+10800000).toISOString().slice(0,10);let s;
     try{s=JSON.parse(sessionStorage.getItem('catalog-session')||'null');}catch(_){}
     if(!s||s.day!==day){s={day,id:crypto.randomUUID()};try{sessionStorage.setItem('catalog-session',JSON.stringify(s));}catch(_){}}
@@ -138,12 +147,15 @@ function msg(t,ok){const m=$('msg');m.className='msg '+(ok?'ok':'err');m.textCon
   document.title='Оплата: '+b.title+' — Китайская тарабарщина';
   $('title').textContent=b.title; $('title').classList.remove('skel');
   $('author').textContent=b.author||'';
-  if(!b.price){ $('price').textContent='—'; msg('Эта книга пока не продаётся.'); return; }
+  if(!b.access_enabled||!Number.isFinite(Number(b.price))||Number(b.price)<=0){ $('price').textContent='—'; msg('Эта книга не продаётся.'); return; }
   $('price').innerHTML=Number(b.price).toLocaleString('ru-RU')+' <small>₽</small>';
-  const {data:{session}}=await sb.auth.getSession();
+  const {data:sessionData,error:sessionError}=await sb.auth.getSession();
+  if(sessionError)throw new Error('Не удалось проверить вход. Обновите страницу или войдите заново.');
+  const session=sessionData?.session;
   if(!session){ $('acc').textContent='не выполнен вход'; $('go').style.display='none'; $('login').style.display='block'; return; }
   $('acc').textContent=session.user.email;
-  const {data:has}=await sb.from('book_access').select('book_id').eq('user_id',session.user.id).eq('book_id',bookId).maybeSingle();
+  const {data:has,error:accessError}=await sb.from('book_access').select('book_id').eq('user_id',session.user.id).eq('book_id',bookId).maybeSingle();
+  if(accessError)throw new Error('Не удалось проверить доступ к книге. Повторите попытку после обновления страницы.');
   if(has){ msg('У вас уже есть доступ к этой книге ✓',true); $('go').style.display='none'; return; }
   let applied='',amount=Number(b.price),busy=false,quoteRequest=0;
   const priceText=v=>Number(v).toLocaleString('ru-RU',{maximumFractionDigits:2})+' ₽';
@@ -170,18 +182,18 @@ function msg(t,ok){const m=$('msg');m.className='msg '+(ok?'ok':'err');m.textCon
   $('go').disabled=false;
   $('go').onclick=async()=>{
     if(busy||($('promo-input').value.trim()&&!applied))return;
-    busy=true;$('promo-input').disabled=true;$('promo-apply').disabled=true;
+    busy=true;$('promo-input').disabled=true;$('promo-apply').disabled=true;document.querySelectorAll('.m').forEach(b=>b.disabled=true);
     $('go').disabled=true; $('got').textContent='Создаём платёж…';
     let data,error;
     try{({data,error}=await sb.functions.invoke('platega-create',{body:{book_id:bookId,method,return_url:home,promo_code:applied||null,expected_amount:amount,analytics_session:checkoutSession}}));}
     catch(e){error=e;}
-    finally{busy=false;$('promo-input').disabled=false;$('promo-apply').disabled=false;}
+    finally{busy=false;$('promo-input').disabled=false;$('promo-apply').disabled=false;document.querySelectorAll('.m').forEach(b=>b.disabled=false);}
     if(error&&error.context?.json){try{data=await error.context.json();}catch(_){}}
     if(data&&data.redirect){try{const u=new URL(data.redirect);if(u.protocol==='https:'&&!u.username&&!u.password){location.assign(u.href);return;}}catch(_){}msg('Некорректная ссылка оплаты.');$('go').disabled=false;$('got').textContent='Оплатить '+mname;return;}
     if(data&&data.already){ msg('У вас уже есть доступ ✓',true); return; }
     $('go').disabled=false; $('got').textContent='Оплатить '+mname;
-    msg((data&&data.error)||'Онлайн-оплата скоро будет доступна. Пока доступ можно получить по коду — напишите на chinesetarabarshchina@gmail.com');
+    msg((data&&data.error)||'Не удалось создать платёж. Повторите попытку позже или напишите в поддержку: chinesetarabarshchina@gmail.com');
   };
-})();
+})().catch(e=>{ $('title').classList.remove('skel');$('go').disabled=true;msg(e?.message||'Ошибка загрузки оплаты. Обновите страницу.'); });
 </script>
 </body></html>

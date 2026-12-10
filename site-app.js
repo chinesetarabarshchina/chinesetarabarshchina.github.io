@@ -358,6 +358,7 @@ async function loadSiteData(){
   } finally { _siteLoading=false; }
 
   if(_firstLoad){ _firstLoad=false; hideLoading(); }
+  if(!getData('books',[]).length)renderWorksGrid();
   if(!_routed && getData('books',[]).length && getData('chapters',[]).length){ _routed=true; try{routeFromHash();}catch(e){console.warn('Invalid link',e);}}
   if(!_cache['comments']) _cache['comments']={};
   if(!_cache['users']) _cache['users']={};
@@ -594,7 +595,7 @@ async function markRead(bookId,chapIdx,chId){
 }
 function bookProgress(bookId){
   const total=getChapters(bookId).length;
-  const read=Math.min(getRP()[bookId]||0, total);
+  const read=Math.max(0,Math.min(Number(getRP()[bookId])||0,total));
   const done=read;
   return {done,read,total,pct:total?Math.round(read/total*100):0};
 }
@@ -870,7 +871,7 @@ function openBookModal(id){
       '<div class="prog-bar"><div class="prog-fill" style="width:'+prog.pct+'%"></div></div>'+
       '<div class="prog-label">'+prog.done+' / '+prog.total+' глав ('+prog.pct+'%)</div>'+
     '</div>':'';
-  const tags = typeof b.tags === 'string' ? b.tags.split(',').map(t=>t.trim()).filter(Boolean) : (b.tags||[]);
+  const tags = typeof b.tags === 'string' ? b.tags.split(',').map(t=>t.trim()).filter(Boolean) : (Array.isArray(b.tags)?b.tags:[]);
   const coverHtml=safeImg(b.cover)?'<img src="'+safeImg(b.cover)+'" style="max-width:100%;max-height:200px;object-fit:cover;margin-bottom:14px;border:1px solid var(--divider)">':'';
   document.getElementById('book-modal-content').innerHTML=
     coverHtml+
@@ -1363,7 +1364,9 @@ async function _openChapterInner(bookId,chapIdx){
 
   // Загружаем полный текст главы (доступно всем — anon RLS должна разрешать SELECT)
   document.getElementById('chapter-content').innerHTML='<p style="color:var(--muted)">Загрузка...</p>';
-  const _rpc = await sb.rpc('get_chapter_text',{p_chapter_id:String(ch.id),p_code:getBookCode(bookId)});
+  let _rpc;
+  try{_rpc=await sb.rpc('get_chapter_text',{p_chapter_id:String(ch.id),p_code:getBookCode(bookId)});}
+  catch(e){_rpc={data:null,error:{message:e?.message||'Ошибка подключения'}};}
   if(request!==_chapterRequest||readerUid!==(currentUser?.uid||null))return;
   const chErr=_rpc.error; const chFull=Array.isArray(_rpc.data)?_rpc.data[0]:_rpc.data;
   if((chErr&&/no_access/.test(chErr.message||''))||(chFull&&chFull.text==='__NO_ACCESS__')){ try{const u=getUnlockedBooks();delete u[String(bookId)];localStorage.setItem('_unlockedBooks',JSON.stringify(u));}catch(_){} requireBookAccess(bookId,()=>openChapter(bookId,chapIdx)); return; }
@@ -1379,7 +1382,7 @@ async function _openChapterInner(bookId,chapIdx){
     } else if(/rate_limited/.test(chErr.message||'')){
       document.getElementById('chapter-content').innerHTML='<div class="locked-notice" style="margin-top:0">Вы открыли слишком много глав за короткое время. Подождите несколько минут и попробуйте снова.</div>';
     } else {
-      document.getElementById('chapter-content').innerHTML='<p style="color:var(--red)">Ошибка загрузки главы: '+esc(chErr.message)+'</p>';
+      document.getElementById('chapter-content').innerHTML='<p style="color:var(--red)">Ошибка загрузки главы: '+esc(chErr.message)+'</p><button class="btn-plain" onclick="openChapter('+Number(bookId)+','+Number(chapIdx)+')">Повторить загрузку</button>';
     }
     showPageRaw('chapter');
     return;
@@ -1622,14 +1625,15 @@ function renderWorksGrid(){
   const grid=document.getElementById('works-grid'); if(!grid)return;
   if(!books.length&&allBooks.length){grid.innerHTML='<p style="color:var(--muted)">По выбранным фильтрам ничего не найдено.</p>';return;}
   if(!books.length){
+    if(!_siteLoading&&!_firstLoad){grid.innerHTML='<p style="color:var(--muted)">Каталог пока пуст или недоступен. <button class="btn-plain" onclick="loadSiteData()">Обновить</button></p>';return;}
     grid.innerHTML=Array(4).fill('<div class="work-card skel"><div class="skel-line" style="width:30%;height:14px"></div><div class="skel-line" style="width:45%"></div><div class="skel-line" style="width:85%;height:20px"></div><div class="skel-line" style="width:55%"></div></div>').join('');
     return;
   }
   const cards=books.map(b=>{
     const prog=bookProgress(b.id);
     const hasNew=getChapters(b.id).some(isNew);
-    const coverStyle=b.cover?'background:url(\''+esc(b.cover)+'\') center/cover no-repeat;':'';
-    return '<div class="work-card" onclick="openBookModal('+b.id+')" style="'+coverStyle+(b.cover?'position:relative':'')+'">'+(b.cover?'<div style="position:absolute;inset:0;background:var(--parchment);opacity:0.88"></div><div style="position:relative">':'')+
+    const cover=safeImg(b.cover);
+    return '<div class="work-card" onclick="openBookModal('+Number(b.id)+')" style="'+(cover?'position:relative':'')+'">'+(cover?'<img src="'+cover+'" alt="" loading="lazy" decoding="async" style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover;pointer-events:none"><div style="position:absolute;inset:0;background:var(--parchment);opacity:0.88"></div><div style="position:relative">':'')+
       (isAdmin?'<button class="card-edit-btn" onclick="event.stopPropagation();adminEditBookForm('+b.id+')">✎</button>':'')+
       '<div class="work-badge">'+esc(b.badge)+(hasNew?'<span class="badge-new">Новая</span>':'')+'</div>'+
       '<div class="work-genre">'+esc(b.genre||'')+'</div>'+
@@ -1637,7 +1641,7 @@ function renderWorksGrid(){
       '<div class="work-author">'+esc(b.author)+'</div>'+translatorCredit(b,true)+
       '<p class="work-desc">'+esc(b.meta||'')+'</p>'+
       (prog.total&&currentUser?'<div class="prog-bar" style="margin-top:10px"><div class="prog-fill" style="width:'+prog.pct+'%"></div></div><div class="prog-label">'+prog.done+'/'+prog.total+' гл.</div>':'')+
-      (b.cover?'</div>':'')+'</div>';
+      (cover?'</div>':'')+'</div>';
   });
   cards.push('<div class="work-card" style="display:flex;align-items:center;justify-content:center;border-style:dashed;opacity:0.5;cursor:default">'+
     '<div style="text-align:center"><div style="font-size:2rem;color:var(--gold);margin-bottom:8px">＋</div>'+
@@ -1829,7 +1833,7 @@ function renderSaved(){
     cont.innerHTML='<div class="locked-notice"><a onclick="openAuthModal(\'login\')" style="color:var(--red);cursor:pointer;text-decoration:underline">Войдите</a> или <a onclick="openAuthModal(\'register\')" style="color:var(--red);cursor:pointer;text-decoration:underline">зарегистрируйтесь</a>, чтобы сохранять произведения.</div>';
     return;
   }
-  const saved=getData('saved_'+currentUser.uid,[]);
+  const saved=getData('saved_'+currentUser.uid,[]).map(b=>getData('books',[]).find(x=>String(x.id)===String(b.id))||b);
   if(!saved.length){cont.innerHTML='<p style="color:var(--muted)">Вы ещё ничего не сохранили.</p>';return;}
   cont.innerHTML='<div class="saved-grid">'+saved.map(b=>{
     const prog=bookProgress(b.id);

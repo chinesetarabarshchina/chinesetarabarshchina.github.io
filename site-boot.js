@@ -1,0 +1,65 @@
+// Startup is independent of analytics, optional Word import, and Telegram's bridge.
+(function(){
+  'use strict';
+  window.loadSiteDependency=function(src,check,ms){
+    return new Promise((resolve,reject)=>{
+      try{const already=check();if(already){resolve(already);return;}}catch(_){}
+      const script=document.createElement('script');
+      script.src=src;script.async=true;
+      let done=false;
+      const timer=setTimeout(()=>finish(new Error('Таймаут загрузки библиотеки')),ms);
+      function finish(err){
+        if(done)return;done=true;clearTimeout(timer);
+        script.onload=script.onerror=null;
+        if(err){script.remove();reject(err);}
+        else {let result;try{result=check();}catch(_){}if(result)resolve(result);else reject(new Error('Библиотека недоступна'));}
+      }
+      script.onload=()=>finish(null);
+      script.onerror=()=>finish(new Error('Не удалось загрузить библиотеку'));
+      document.head.appendChild(script);
+    });
+  };
+  function reveal(){
+    const loading=document.getElementById('loading-screen');if(loading)loading.remove();
+    document.querySelectorAll('.fade-in').forEach(el=>el.classList.add('visible'));
+  }
+  async function fallback(){
+    reveal();
+    const banner=document.getElementById('global-err');
+    if(banner){
+      banner.replaceChildren();
+      const p=document.createElement('span');
+      p.textContent='Не удалось запустить сайт. Доступен резервный каталог. Для чтения, входа и оплаты нужен доступ к серверу.';
+      const retry=document.createElement('button');retry.type='button';retry.textContent='Повторить';retry.style.margin='0 8px';retry.onclick=()=>location.reload();
+      const hint=document.createElement('div');hint.textContent='В Telegram: ⋮ → «Открыть в браузере».';
+      banner.append(p,retry,hint);banner.style.display='block';
+    }
+    const grid=document.getElementById('works-grid');if(!grid)return;
+    let books=[];
+    try{const cached=JSON.parse(localStorage.getItem('_siteCache')||'{}');if(Array.isArray(cached.books))books=cached.books;}catch(_){}
+    try{
+      const r=await fetch('public-catalog.json',{cache:'no-cache'});
+      if(r.ok&&!books.length){const snapshot=await r.json();if(Array.isArray(snapshot.books))books=snapshot.books;}
+    }catch(_){}
+    grid.replaceChildren();
+    for(const b of books){
+      const card=document.createElement('div');card.className='work-card';card.style.cursor='default';
+      for(const [cls,value] of [['work-badge',b.badge],['work-genre',b.genre],['work-title',b.title],['work-author',b.author],['translator-credit compact',b.translator?'Переводчик: '+b.translator:'']]){
+        if(!value)continue;const el=document.createElement('div');el.className=cls;el.textContent=String(value);card.appendChild(el);
+      }
+      grid.appendChild(card);
+    }
+    if(!books.length){const p=document.createElement('p');p.textContent='Каталог недоступен. Повторите попытку в обычном браузере.';grid.appendChild(p);}
+    // This offline mode intentionally provides no authentication or paid reading.
+    const works=document.getElementById('works-grid');if(works)works.scrollIntoView({block:'start'});
+  }
+  async function start(){
+    try{
+      // Prefer a first-party pinned copy when deployed. CDN is a normal network fallback, not an analytics dependency.
+      try{await window.loadSiteDependency('vendor/supabase-2.49.4.js',()=>window.supabase?.createClient,3500);}
+      catch(_){await window.loadSiteDependency('https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.4/dist/umd/supabase.js',()=>window.supabase?.createClient,9000);}
+      await window.loadSiteDependency('site-app.js?v=20261211-1',()=>window.__siteAppReady===true,10000);
+    }catch(e){console.warn('Site startup failed:',e?.message);await fallback();}
+  }
+  if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',start,{once:true});else start();
+})();

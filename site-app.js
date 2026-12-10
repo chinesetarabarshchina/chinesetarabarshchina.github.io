@@ -1978,7 +1978,7 @@ async function initAdminPage(){
 }
 function switchAdminTab(tab){
   ['chapters','books','blog','texts','comments','users','typos','leak','revisions','sales','promos','translators'].forEach((t,i)=>{
-    document.querySelectorAll('.admin-tab')[i].classList.toggle('active',t===tab);
+    document.querySelectorAll('.admin-tab')[i]?.classList.toggle('active',t===tab);
   });
   document.querySelectorAll('.admin-pane').forEach(p=>p.classList.remove('active'));
   const pane=document.getElementById('admin-pane-'+tab); if(pane)pane.classList.add('active');
@@ -3174,14 +3174,27 @@ let _salesRequest=0;
 async function renderSalesOverview(){
  const el=extEl('sales-results');if(!el)return;const gen=++_salesRequest;el.replaceChildren(extText('p','Загрузка…'));
  try{
- const d=await extRpc('admin_sales_overview',{p_days:Number(extEl('sales-days').value)});
+ const days=Number(extEl('sales-days').value);
+ const [d,funnel]=await Promise.all([extRpc('admin_sales_overview',{p_days:days}),extRpc('admin_purchase_funnel',{p_days:days})]);
  if(gen!==_salesRequest||!extEl('page-admin').classList.contains('active'))return;
  const rows=d.books||[],sum=k=>rows.reduce((n,b)=>n+Number(b[k]||0),0),money=n=>Number(n).toLocaleString('ru-RU',{maximumFractionDigits:2})+' ₽';
  el.replaceChildren(extText('h3','Подтверждённые платежи: '+money(sum('confirmed_amount'))),extText('p','Покупки: '+sum('confirmed')+' · Ожидают: '+sum('pending')+' · Прочие статусы: '+sum('other')));
  const stats=document.createElement('div');stats.className='works-grid';
  for(const [label,k] of [['Открытия карточек','card'],['Начали читать','read'],['Открыли границу отрывка','preview_end'],['Открыли окно оплаты','checkout']]){
  const card=document.createElement('div');card.className='work-card';card.append(extText('small',label),extText('h3',sum(k)));stats.append(card);}
- el.append(stats,extText('p','События: отдельные сессии по книге и дню, не уникальные люди и не строгая последовательная когорта. Платежи — записи Platega в текущем статусе CONFIRMED, до комиссий. История событий начинается после установки.'));
+ el.append(stats,extText('p','События: отдельные сессии по книге и дню, не уникальные люди. Платежи — записи Platega в текущем статусе CONFIRMED, до комиссий. История событий начинается после установки.'));
+ const funnelBox=document.createElement('div');funnelBox.style.cssText='padding:14px 0;margin:16px 0;border-top:1px solid var(--divider);border-bottom:1px solid var(--divider)';
+ funnelBox.append(extText('h3','Воронка покупок'));
+ const base=Number(funnel.card)||0;
+ for(const [label,k] of [['Открыли карточку','card'],['Открыли главу','read'],['Открыли окно оплаты после чтения','checkout'],['Подтверждённая покупка','purchased']]){
+  const n=Number(funnel[k])||0,pct=base?Math.min(100,n/base*100):0;
+  const row=extText('p',label+': '+n+' · '+(base?pct.toLocaleString('ru-RU',{maximumFractionDigits:1})+'%':'—'));
+  const track=document.createElement('div');track.style.cssText='height:9px;border-radius:4px;background:var(--divider);overflow:hidden';
+  const fill=document.createElement('div');fill.style.cssText='height:100%;background:var(--red);width:'+pct+'%';track.append(fill);funnelBox.append(row,track);
+ }
+ funnelBox.append(extText('p','До последней бесплатной главы дошли: '+Number(funnel.preview_end||0)+'. Учитывается её открытие, а не факт полного прочтения.'));
+ funnelBox.append(extText('small','Последовательность событий внутри одной сессии, одной книги и одного дня UTC. Покупки без этой последовательности, в другом браузере или на другой день учитываются в продажах, но не в этой воронке.'));
+ el.append(funnelBox);
  const table=document.createElement('div');
  for(const b of rows)extRow(table,[b.title,'Карточки: '+b.card+' · Чтение: '+b.read+' · Граница: '+b.preview_end+' · Оплата: '+b.checkout,'Покупки: '+b.confirmed+' · '+money(b.confirmed_amount)]);
  el.append(table);

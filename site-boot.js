@@ -60,7 +60,7 @@
         window.loadSiteDependency('https://telegram.org/js/telegram-web-app.js',()=>window.Telegram?.WebApp,3500).catch(()=>{});
       }
       await window.loadSiteDependency('vendor/supabase-2.49.4.js',()=>window.supabase?.createClient,9000);
-      await window.loadSiteDependency('site-app.js?v=20261211-4',()=>window.__siteAppReady===true,10000);
+      await window.loadSiteDependency('site-app.js?v=20261211-5',()=>window.__siteAppReady===true,10000);
     }catch(e){console.warn('Site startup failed:',e?.message);await fallback();}
   }
   if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',start,{once:true});else start();

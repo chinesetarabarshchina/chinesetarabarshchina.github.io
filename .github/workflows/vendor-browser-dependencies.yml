@@ -1,0 +1,38 @@
+name: Vendor pinned browser dependencies
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/vendor-browser-dependencies.yml'
+permissions:
+  contents: write
+jobs:
+  vendor:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - name: Fetch exact published npm bundles (no lifecycle scripts)
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p vendor
+          work="$(mktemp -d)"
+          cd "$work"
+          npm pack --ignore-scripts --registry=https://registry.npmjs.org @supabase/supabase-js@2.49.4
+          npm pack --ignore-scripts --registry=https://registry.npmjs.org mammoth@1.6.0
+          tar -xOf supabase-supabase-js-2.49.4.tgz package/dist/umd/supabase.js > "$GITHUB_WORKSPACE/vendor/supabase-2.49.4.js"
+          tar -xOf mammoth-1.6.0.tgz package/mammoth.browser.min.js > "$GITHUB_WORKSPACE/vendor/mammoth-1.6.0.js"
+          tar -xOf supabase-supabase-js-2.49.4.tgz package/LICENSE > "$GITHUB_WORKSPACE/vendor/supabase-LICENSE.txt"
+          tar -xOf mammoth-1.6.0.tgz package/LICENSE > "$GITHUB_WORKSPACE/vendor/mammoth-LICENSE.txt"
+          cd "$GITHUB_WORKSPACE"
+          test -s vendor/supabase-2.49.4.js
+          test -s vendor/mammoth-1.6.0.js
+          sha256sum vendor/*.js > vendor/SHA256SUMS
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add vendor/
+          if git diff --cached --quiet; then exit 0; fi
+          git commit -m "Vendor pinned browser libraries for first-party loading"
+          git push origin HEAD:main

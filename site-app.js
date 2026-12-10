@@ -1592,6 +1592,7 @@ function renderNav(){
 
 // ═══ WORKS GRID ═══════════════════════════════
 function renderWorksGrid(){
+  renderAnalyticsChoice();
   const allBooks=getData('books',[]);
   const books=filterCatalog(allBooks);
   const isAdmin=currentUser&&currentUser.role==='admin';
@@ -3115,9 +3116,26 @@ function filterCatalog(books){
   return books.filter(b=>(!g.value||genres(b).includes(g.value))&&(!t.value||String(b.translator||'').trim()===t.value)&&(!s.value||(s.value==='free'?!b.access_enabled:s.value==='preview'?b.access_enabled&&Number(b.free_chapters)>0:b.access_enabled))&&(!query||[b.title,b.author,b.translator,b.genre,b.tags].join(' ').toLocaleLowerCase('ru').includes(query)));
 }
 function resetCatalogFilters(){for(const id of ['catalog-query','catalog-genre','catalog-translator','catalog-access']){const el=document.getElementById(id);if(el)el.value='';}renderWorksGrid();}
-let _catalogSession=null,_catalogDay='',_catalogEvents=new Set();
+let _catalogSession=null,_catalogDay='',_catalogEvents=new Set(),_analyticsChoice=null;
+function analyticsChoice(){
+  if(_analyticsChoice!==null)return _analyticsChoice;
+  try{return localStorage.getItem('catalog-analytics')||sessionStorage.getItem('catalog-analytics')||'';}catch(_){return '';}
+}
+function setCatalogAnalytics(value){
+  _analyticsChoice=value;
+  try{localStorage.setItem('catalog-analytics',value);}catch(_){}
+  try{sessionStorage.setItem('catalog-analytics',value);}catch(_){}
+  if(value!=='yes'){_catalogSession=null;_catalogEvents.clear();try{sessionStorage.removeItem('catalog-session');}catch(_){}}
+  renderAnalyticsChoice();
+}
+function renderAnalyticsChoice(){
+ const el=document.getElementById('catalog-analytics-note');if(!el)return;
+ const choice=analyticsChoice();el.textContent=choice==='yes'?'Статистика посещений включена.':choice==='no'?'Статистика посещений отключена.':'Помогите улучшить каталог: разрешить сбор статистики чтения и покупок?';
+ const agree=document.getElementById('catalog-analytics-yes'),deny=document.getElementById('catalog-analytics-no');
+ if(agree)agree.hidden=choice==='yes';if(deny)deny.hidden=choice==='no';
+}
 function recordCatalogStage(book,stage){
-  if(currentUser?.role==='admin')return;
+  if(currentUser?.role==='admin'||analyticsChoice()!=='yes')return;
   try{
     const day=new Date().toISOString().slice(0,10);
     if(_catalogDay!==day){_catalogDay=day;_catalogSession=null;_catalogEvents.clear();}

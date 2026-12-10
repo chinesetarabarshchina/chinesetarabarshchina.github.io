@@ -1458,7 +1458,13 @@
       <h2>Переводы</h2>
       <p>Все работы выходят в моём <a href="https://t.me/tarabarshinachina" target="_blank" style="color:var(--red);text-decoration:none;border-bottom:1px solid var(--gold)">Telegram-канале</a> и здесь, на сайте. Нажми на карточку, чтобы узнать подробнее и начать читать.</p>
 
-      <div class="works-grid" id="works-grid"></div>
+      <div class="catalog-filters" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin:20px 0">
+<div class="form-group"><label for="catalog-query">Поиск</label><input id="catalog-query" placeholder="Название, автор…" oninput="renderWorksGrid()"></div>
+<div class="form-group"><label for="catalog-genre">Жанр</label><select id="catalog-genre" onchange="renderWorksGrid()"><option value="">Все жанры</option></select></div>
+<div class="form-group"><label for="catalog-translator">Переводчик</label><select id="catalog-translator" onchange="renderWorksGrid()"><option value="">Все переводчики</option></select></div>
+<div class="form-group"><label for="catalog-access">Доступ</label><select id="catalog-access" onchange="renderWorksGrid()"><option value="">Все работы</option><option value="free">Бесплатные</option><option value="preview">С бесплатным отрывком</option><option value="paid">Закрытые</option></select></div>
+<button class="btn-plain" onclick="resetCatalogFilters()" style="align-self:center">Сбросить</button>
+</div><div class="works-grid" id="works-grid"></div>
 
       <div style="display:flex;gap:14px;flex-wrap:wrap;margin-top:32px"><a href="https://t.me/tarabarshinachina" class="btn" target="_blank" style="margin:0">Все переводы в Telegram →</a><a class="btn" onclick="showSection('support')" style="margin:0;border-color:var(--gold);color:var(--gold)">Читать раньше всех ✦</a></div>
     </div>
@@ -1662,6 +1668,7 @@
           <button class="btn-plain filled" onclick="saveProfile()">Сохранить</button>
           <button class="btn-plain" onclick="logout()">Выйти</button>
         </div>
+        <div id="translator-workspace" hidden style="margin-top:24px;padding:16px;border:1px solid var(--divider)"></div>
         <div id="admin-mfa-panel" style="display:none;margin-top:24px;padding:16px;border:1px solid var(--divider)">
           <div class="section-tag">Безопасность администратора</div>
           <p id="admin-mfa-status" style="color:var(--muted)">Проверка двухфакторной защиты…</p>
@@ -1699,6 +1706,10 @@
       <div class="admin-tab" onclick="switchAdminTab('users')">Пользователи</div>
       <div class="admin-tab" onclick="switchAdminTab('typos')">Опечатки</div>
       <div class="admin-tab" onclick="switchAdminTab('leak')">Кто слил</div>
+      <div class="admin-tab" onclick="switchAdminTab('revisions')">История редакций</div>
+      <div class="admin-tab" onclick="switchAdminTab('sales')">Аналитика</div>
+      <div class="admin-tab" onclick="switchAdminTab('promos')">Промокоды</div>
+      <div class="admin-tab" onclick="switchAdminTab('translators')">Переводчики</div>
     </div>
 
     <!-- CHAPTERS -->
@@ -1813,7 +1824,35 @@
     </div>
 
     <!-- TYPOS -->
-    <div class="admin-pane" id="admin-pane-leak">
+    <div class="admin-pane" id="admin-pane-revisions">
+  <div class="section-tag">История редакций и удалений</div>
+  <div class="form-group"><label>Произведение</label><select id="revision-book" onchange="renderRevisionHistory(true)"></select></div>
+  <p>Восстановление глав сохраняет текущую версию в архиве. Восстановление удалённой книги отдельно не предусмотрено.</p>
+  <button class="btn-plain" onclick="renderRevisionHistory(true)">Обновить</button>
+  <div id="revision-list"></div><button id="revision-more" class="btn-plain" hidden onclick="renderRevisionHistory(false)">Ещё записи</button><div id="revision-detail" style="margin-top:16px"></div>
+</div>
+<div class="admin-pane" id="admin-pane-sales">
+  <div class="section-tag">Аналитика продаж и чтения</div>
+  <div class="form-group"><label>Период (UTC)</label><select id="sales-days" onchange="renderSalesOverview()"><option value="7">7 дней</option><option value="30" selected>30 дней</option><option value="90">90 дней</option></select></div>
+  <button class="btn-plain" onclick="renderSalesOverview()">Обновить</button><div id="sales-results"></div>
+</div>
+<div class="admin-pane" id="admin-pane-promos">
+  <div class="section-tag">Промокоды и скидки</div>
+  <p>Многоразовый процентный промокод. Не открывает книгу без оплаты. Повторное сохранение кода меняет его условия для новых платежей.</p>
+  <div class="form-group"><label>Промокод</label><input id="promo-code" maxlength="32" placeholder="WELCOME10"></div>
+  <div class="form-group"><label>Скидка, %</label><input type="number" id="promo-percent" min="1" max="90" value="10"></div>
+  <div class="form-group"><label>Произведение</label><select id="promo-book"></select></div>
+  <div class="form-group"><label>Срок действия (местное время; пусто — бессрочно)</label><input type="datetime-local" id="promo-expires"></div>
+  <button class="btn-plain filled" onclick="savePromo()">Сохранить промокод</button><div id="promo-list"></div>
+</div>
+<div class="admin-pane" id="admin-pane-translators">
+  <div class="section-tag">Назначения и проверка переводов</div>
+  <div class="form-group"><label>Произведение</label><select id="assignment-book"></select></div>
+  <div class="form-group"><label>Аккаунт переводчика</label><select id="assignment-user"></select></div>
+  <button class="btn-plain filled" onclick="assignTranslator()">Назначить</button>
+  <div id="translator-admin-results"></div><div id="translator-admin-draft"></div>
+</div>
+<div class="admin-pane" id="admin-pane-leak">
       <p style="color:var(--muted)">Вставьте сюда слитый текст (скопированный из Telegram, с сайта-пирата и т.п.). Если в нём сохранилась невидимая метка, покажу, из чьего аккаунта он был взят.</p>
       <textarea id="leak-text" rows="8" style="width:100%;position:relative;z-index:5;pointer-events:auto;-webkit-user-select:text;user-select:text;padding:10px;font:inherit;background:var(--form-bg,#fff);color:var(--ink);border:1px solid var(--divider)" placeholder="Вставьте текст главы…"></textarea>
       <div style="display:flex;gap:10px;margin-top:10px;flex-wrap:wrap">

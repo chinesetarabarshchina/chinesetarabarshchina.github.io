@@ -510,6 +510,7 @@ async function logout(){
     await Promise.race([ sb.auth.signOut({scope:'local'}), new Promise(res=>setTimeout(res,3000)) ]);
   }catch(e){ console.warn('signOut:',e); }
   clearStoredSession();
+  clearTimeout(_posDbTimer);clearTimeout(_posTimer);_posChapter=null;_replyNotifs=[];_notifs=[];closeAccessModal();
   currentUser=null; _cache['subs']=[]; _cache['rp']={};_cache['access']=[];_cache['access_uid']=null;
   renderNav(); showAdminBars(false); renderSaved(); renderWorksGrid();
   const fbtn=document.getElementById('forum-new-btn'); if(fbtn)fbtn.style.display='none';
@@ -535,11 +536,8 @@ async function handleAuthChange(event, session){
   }
   // TOKEN_REFRESHED — токен обновился, просто обновляем uid в currentUser чтобы запросы не падали
   if(event === 'TOKEN_REFRESHED') {
-    if(session && session.user && currentUser) {
-      // Обновляем uid на случай если он изменился — без перерисовки UI
-      currentUser.uid = session.user.id;
-    }
-    return;
+    if(session?.user?.id===currentUser?.uid)return;
+    // A changed identity needs the full profile reload, not a UID mutation.
   }
 
   if(session && session.user){
@@ -547,12 +545,17 @@ async function handleAuthChange(event, session){
     if(event === 'INITIAL_SESSION' && currentUser && currentUser.uid === session.user.id) return;
 
     const u = session.user;
-    let {data:profile} = await sb.from('users').select('*').eq('id', u.id).maybeSingle();
+    if(currentUser?.uid!==u.id){clearTimeout(_posDbTimer);clearTimeout(_posTimer);_posChapter=null;_cache['rp']={};_cache['subs']=[];_replyNotifs=[];_notifs=[];closeAccessModal();}
+    let {data:profile,error:profileError} = await sb.from('users').select('*').eq('id', u.id).maybeSingle();
+    if(_liveAccessToken?.user?.id!==u.id)return;
+    if(profileError){_alert('Не удалось загрузить профиль. Проверьте подключение и повторите вход.');return;}
     // Если профиля нет — создаём (первый вход после регистрации)
     if(!profile){
       const nick = u.user_metadata?.nickname || (u.app_metadata?.provider==='google' ? 'Читатель'+String(u.id).slice(0,4) : u.email.split('@')[0]);
       await sb.from('users').upsert({id:u.id, email:u.email, nickname:nick, role:'user', banned:false});
       const res = await sb.from('users').select('*').eq('id', u.id).maybeSingle();
+      if(_liveAccessToken?.user?.id!==u.id)return;
+      if(res.error||!res.data){_alert('Не удалось загрузить профиль. Повторите вход.');return;}
       profile = res.data;
     }
     if(profile && profile.banned){ await sb.auth.signOut(); _alert('Ваш аккаунт заблокирован.'); return; }
@@ -568,6 +571,7 @@ async function handleAuthChange(event, session){
     if(profile && profile.read_progress) _cache['rp'] = profile.read_progress || {};
     _cache['subs'] = (profile && Array.isArray(profile.subscriptions)) ? profile.subscriptions : [];
     await loadAccess();
+    if(_liveAccessToken?.user?.id!==u.id||currentUser?.uid!==u.id)return;
     closeAuthModal(); renderNav(); showAdminBars(currentUser.role==='admin');
     // Очищаем поля формы входа
     try{document.getElementById('login-password').value='';document.getElementById('login-msg').innerHTML='';}catch(_){}
@@ -577,6 +581,7 @@ async function handleAuthChange(event, session){
     if(fbtn) fbtn.style.display = '';
   } else {
     resetAdminMfaSetup();
+    clearTimeout(_posDbTimer);clearTimeout(_posTimer);_posChapter=null;_cache['rp']={};_cache['subs']=[];_replyNotifs=[];_notifs=[];closeAccessModal();
     currentUser=null; _cache['access']=[];_cache['access_uid']=null;renderNav(); showAdminBars(false);
     renderWorksGrid(); renderBlogPosts(); renderSaved();
     const fbtn = document.getElementById('forum-new-btn');
@@ -1344,6 +1349,8 @@ async function _openChapterInner(bookId,chapIdx){
   const isAdmin=currentUser&&currentUser.role==='admin';
 
   document.getElementById('chapter-nav').innerHTML='';
+  document.getElementById('chapter-comments').replaceChildren();document.getElementById('chapter-reactions').replaceChildren();
+  ++_commentsLoadId;++_reactionLoadId;_reactChapterId=null;_posChapter=null;clearTimeout(_posTimer);
   document.getElementById('chapter-header').innerHTML=
     '<button class="btn-plain" onclick="goBack()" style="margin-bottom:16px">← К списку глав</button>'+
     '<div class="section-tag">'+esc(b?b.title:'')+'</div>'+
@@ -1862,13 +1869,14 @@ function renderSaved(){
   if(!saved.length){cont.innerHTML='<p style="color:var(--muted)">Вы ещё ничего не сохранили.</p>';return;}
   cont.innerHTML='<div class="saved-grid">'+saved.map(b=>{
     const prog=bookProgress(b.id);
+    const id=Number(b.id);if(!Number.isSafeInteger(id)||id<=0)return '';
     return '<div class="saved-card">'+
-      '<button class="saved-remove" onclick="toggleSave('+b.id+')" title="Убрать">✕</button>'+
+      '<button class="saved-remove" onclick="toggleSave('+id+')" title="Убрать">✕</button>'+
       '<div class="work-badge" style="margin-bottom:8px">'+esc(b.badge||'')+'</div>'+
       '<div class="work-title" style="margin-bottom:4px">'+esc(b.title)+'</div>'+
       '<div class="work-author" style="margin-bottom:6px">'+esc(b.author||'')+'</div>'+translatorCredit(b,true)+
       (prog.total?'<div class="prog-bar" style="margin-bottom:4px"><div class="prog-fill" style="width:'+prog.pct+'%"></div></div><div class="prog-label" style="margin-bottom:8px">'+prog.done+'/'+prog.total+' гл.</div>':'')+
-      '<button class="btn-plain" onclick="_navStack.length=0;openBookDetail('+b.id+')">Читать →</button></div>';
+      '<button class="btn-plain" onclick="_navStack.length=0;openBookDetail('+id+')">Читать →</button></div>';
   }).join('')+'</div>';
 }
 
@@ -3076,6 +3084,7 @@ async function loadNotifs(){
   try{
     const {data:reps,error}=await sb.from('comments').select('id,nickname,text,book_id,chapter_id,created_at,reply_to_text')
       .eq('reply_to_uid',uid).order('created_at',{ascending:false}).limit(20);
+    if(currentUser?.uid!==uid)return;
     if(!error){
       _replyNotifs=reps||[];
       const repSeenKey='notif_rep_seen_'+uid;
@@ -3084,6 +3093,7 @@ async function loadNotifs(){
       newRep=_replyNotifs.filter(c=>new Date(c.created_at).getTime()>repSeen).length;
     }
   }catch(e){ console.warn('loadNotifs replies:', e); }
+  if(currentUser?.uid!==uid)return;
   const total=newCh+newRep;
   const badge=document.getElementById('notif-badge');
   if(badge){
@@ -3415,6 +3425,7 @@ function dmAuthChanged(account){
 function dmResetConversation(){
  dmState.thread=null;dmState.messages.clear();dmState.retry=null;dmState.older=false;++dmState.readSeq;++dmState.contactsSeq;
  dmState.readBusy=false;
+ dmEl('dm-send').disabled=false;
  dmEl('dm-body').value='';dmEl('dm-messages').replaceChildren();dmEl('dm-contacts').replaceChildren();
  dmEl('dm-chat-title').textContent='';dmEl('dm-chat-subtitle').textContent='';dmEl('dm-chat-panel').hidden=true;dmEl('dm-contact-panel').hidden=true;dmEl('dm-empty').hidden=false;dmEl('dm-layout').dataset.view='list';
  dmEl('dm-more-messages').hidden=true;dmEl('dm-compose').hidden=false;dmEl('dm-closed-note').hidden=true;

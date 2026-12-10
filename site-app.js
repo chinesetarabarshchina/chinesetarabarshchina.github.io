@@ -1,0 +1,3113 @@
+// ══════════════════════════════════════════════════════════
+// КОНФИГ SUPABASE — вставь свои значения из Settings → API
+// ══════════════════════════════════════════════════════════
+const SUPABASE_URL = 'https://dytcthyberbwhnyyiadg.supabase.co';
+const SUPABASE_ANON_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImR5dGN0aHliZXJid2hueXlpYWRnIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzYxMDY0MjIsImV4cCI6MjA5MTY4MjQyMn0.kvEl7LTjx0YEsZ0BYaZSOKjyig8JaByqE7KRe6Fv9BM';
+// ADMIN_EMAIL removed from client for security — role is checked from DB only
+
+// Сохраняем токены из хэша ДО того как Supabase их очистит
+let _recoveryToken = null;
+(function(){
+  try{
+    const h = new URLSearchParams(window.location.hash.replace('#',''));
+    const type = h.get('type');
+    const at = h.get('access_token');
+    const rt = h.get('refresh_token');
+    if((type==='recovery') && at){
+      _recoveryToken = at;
+      // Устанавливаем сессию сразу через fetch — без ожидания Supabase JS
+      sessionStorage.setItem('_recoveryAt', at);
+      sessionStorage.setItem('_recoveryRt', rt||'');
+    }
+  }catch(_){}
+})();
+/* ═══════════════════════════════════════════════════════════════
+   ОБЯЗАТЕЛЬНЫЕ RLS ПОЛИТИКИ В SUPABASE (SQL Editor):
+
+   -- Все могут читать книги и главы (незарегистрированные тоже)
+   ALTER TABLE chapters ENABLE ROW LEVEL SECURITY;
+   ALTER TABLE books ENABLE ROW LEVEL SECURITY;
+
+   DROP POLICY IF EXISTS "chapters_select_all" ON chapters;
+   CREATE POLICY "chapters_select_all" ON chapters FOR SELECT USING (true);
+
+   DROP POLICY IF EXISTS "books_select_all" ON books;
+   CREATE POLICY "books_select_all" ON books FOR SELECT USING (true);
+
+   -- Только авторизованные могут добавлять/редактировать главы
+   DROP POLICY IF EXISTS "chapters_insert_auth" ON chapters;
+   CREATE POLICY "chapters_insert_auth" ON chapters FOR INSERT
+     WITH CHECK (auth.uid() IS NOT NULL);
+
+   DROP POLICY IF EXISTS "chapters_update_auth" ON chapters;
+   CREATE POLICY "chapters_update_auth" ON chapters FOR UPDATE
+     USING (auth.uid() IS NOT NULL);
+
+   DROP POLICY IF EXISTS "chapters_delete_auth" ON chapters;
+   CREATE POLICY "chapters_delete_auth" ON chapters FOR DELETE
+     USING (auth.uid() IS NOT NULL);
+
+   -- blog_posts, site_texts — все читают
+   DROP POLICY IF EXISTS "blog_posts_select_all" ON blog_posts;
+   CREATE POLICY "blog_posts_select_all" ON blog_posts FOR SELECT USING (true);
+
+   DROP POLICY IF EXISTS "site_texts_select_all" ON site_texts;
+   CREATE POLICY "site_texts_select_all" ON site_texts FOR SELECT USING (true);
+   ═══════════════════════════════════════════════════════════════ */
+// ══════════════════════════════════════════════════════════
+
+function onSiteDomReady(fn){if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',fn,{once:true});else setTimeout(fn,0);}
+const { createClient } = window.supabase;
+const sb = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
+  auth: {
+    persistSession: true,
+    autoRefreshToken: true,
+    detectSessionInUrl: true,
+    // Кастомный storage: пробует localStorage, при неудаче — sessionStorage (инкогнито)
+    storage: (function(){
+      // Use the same storage for the SDK and direct REST requests.
+      const memory=new Map();
+      for(const name of ['localStorage','sessionStorage']){
+        try{const store=window[name];store.setItem('_sbtest','1');store.removeItem('_sbtest');return store;}catch(_){}
+      }
+      return {getItem:k=>memory.get(k)??null,setItem:(k,v)=>memory.set(k,String(v)),removeItem:k=>memory.delete(k)};
+    })()
+  }
+});
+// Сбрасываем старый кэш если ключ изменился
+try {
+  const savedKey = localStorage.getItem('_sbKey');
+  if (savedKey !== SUPABASE_ANON_KEY.slice(-16)) {
+    localStorage.removeItem('_siteCache');
+    localStorage.setItem('_sbKey', SUPABASE_ANON_KEY.slice(-16));
+  }
+} catch(_) {}
+
+// ═══ ТГ-СОВМЕСТИМЫЕ ДИАЛОГИ ══════════════════
+(function(){
+  const tg = window.Telegram && window.Telegram.WebApp;
+  if(!tg) return;
+  window._tgAlert = function(msg){ try{ tg.showAlert(msg); }catch(e){ console.warn(msg); } };
+  window._tgConfirm = function(msg, cb){ try{ tg.showConfirm(msg, cb); }catch(e){ cb(window.confirm(msg)); } };
+})();
+function _alert(msg){ if(window._tgAlert){ window._tgAlert(msg); } else { alert(msg); } }
+function _confirm(msg){ return window.confirm(msg); }
+function _confirmAsync(msg, cb){
+  if(window._tgConfirm){ window._tgConfirm(msg, cb); }
+  else { cb(confirm(msg)); }
+}
+
+// ═══ СОСТОЯНИЕ ════════════════════════════════
+const _cache={comments:{},users:{}};
+let currentUser=null, currentBookId=null, currentChapIdx=0;
+let editingChapterId=null, editingBookId=null, editingBlogId=null;
+const _navStack=[];
+
+// ═══ НАСТРОЙКИ РИДЕРА ════════════════════════
+let RS={ fontSize:18, lineHeight:2.05, fontFamily:'serif' };
+try{ const s=JSON.parse((localStorage.getItem('rs'))||'{}'); Object.assign(RS,s); }catch(e){}
+
+// ═══ УТИЛИТЫ ═════════════════════════════════
+// строка для onclick="f('...')": сначала экранируем для JS, потом для HTML
+function jsq(v){ return esc(String(v==null?'':v).replace(/\\/g,'\\\\').replace(/'/g,"\\'").replace(/[\r\n\u2028\u2029]/g,' ')); }
+// безопасный адрес картинки: только https и data:image
+function safeImg(u){ u=String(u||''); return /^(https:\/\/|data:image\/(png|jpe?g|gif|webp);base64,)/i.test(u)?esc(u):''; }
+function esc(s){return String(s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;');}
+function showMsg(el,txt,type){if(!el)return;const d=document.createElement('div');d.className='msg '+(['error','success'].includes(type)?type:'');d.textContent=String(txt??'');el.replaceChildren(d);if(type!=='error'){setTimeout(()=>{if(d.parentNode===el)d.remove();},5000);}}
+function getData(k,d){return(k in _cache)?_cache[k]:d;}
+
+// ═══ ГАРАНТИЯ СЕССИИ перед запросами к БД ════════════════════
+// Только читает из storage — без сетевых запросов
+async function ensureSession(){
+  const token = _getStoredToken();
+  if(!token) return null;
+  // Возвращаем минимальный объект сессии нужный для совместимости
+  return { access_token: token };
+}
+
+// ═══ ПРЯМЫЕ FETCH ЗАПРОСЫ К SUPABASE (обход Supabase JS клиента) ══════
+// Читает access_token из localStorage без сетевого запроса
+let _liveAccessToken=null;
+function _getStoredToken(){
+  if(_liveAccessToken&&(!_liveAccessToken.expires_at||_liveAccessToken.expires_at*1000>Date.now()))return _liveAccessToken.access_token;
+  const key='sb-'+SUPABASE_URL.split('//')[1].split('.')[0]+'-auth-token';
+  for(const name of ['localStorage','sessionStorage']){
+    try{
+      const raw=window[name].getItem(key);if(!raw)continue;
+      const p=JSON.parse(raw),s=p.access_token?p:p.session;
+      if(s?.access_token&&(!s.expires_at||s.expires_at*1000>Date.now()))return s.access_token;
+    }catch(_){}
+  }
+  return null;
+}
+
+async function sbFetch(path, options={}){
+  // Сначала пробуем токен из storage (без сети)
+  let token = _getStoredToken() || SUPABASE_ANON_KEY;
+  const url = SUPABASE_URL + '/rest/v1/' + path;
+  const res = await fetch(url, {
+    ...options,
+    headers: {
+      'apikey': SUPABASE_ANON_KEY,
+      'Authorization': 'Bearer ' + token,
+      'Content-Type': 'application/json',
+      ...(options.headers||{})
+    }
+  });
+  // Если 401 — токен устарел, пробуем рефреш и повтор
+  if(res.status===401){
+    try{
+      const {data:d}=await sb.auth.refreshSession();
+      if(d&&d.session&&d.session.access_token){
+        token=d.session.access_token;
+        const res2=await fetch(url,{...options,headers:{'apikey':SUPABASE_ANON_KEY,'Authorization':'Bearer '+token,'Content-Type':'application/json',...(options.headers||{})}});
+        if(!res2.ok){const e=await res2.json().catch(()=>({message:res2.statusText}));return{data:null,error:{message:e.message,code:String(res2.status)}};}
+        const d2=res2.status===204?null:await res2.json().catch(()=>null);
+        return{data:d2,error:null};
+      }
+    }catch(_){}
+    const err=await res.json().catch(()=>({message:'Unauthorized',code:'401'}));
+    return{data:null,error:{message:err.message||'Unauthorized',code:'401'}};
+  }
+  if(!res.ok){
+    const err = await res.json().catch(()=>({message:res.statusText,code:String(res.status)}));
+    return {data:null, error:{message:err.message||res.statusText, code:String(err.code||res.status)}};
+  }
+  const data = res.status===204 ? null : await res.json().catch(()=>null);
+  return {data, error:null};
+}
+async function sbSelect(table, query=''){
+  return sbFetch(table+'?'+query);
+}
+async function sbInsert(table, row){
+  return sbFetch(table+'?select=id,book_id,title,img,order,date,publish_at', {
+    method:'POST',
+    prefer:'return=representation',
+    headers:{'Prefer':'return=representation'},
+    body: JSON.stringify(row)
+  });
+}
+async function sbUpdate(table, row, eqField, eqVal){
+  const sel = table==='chapters' ? '&select=id,book_id,title,img,order,date,publish_at' : (table==='books' ? '&select='+BOOK_COLS : '');
+  return sbFetch(table+'?'+eqField+'=eq.'+encodeURIComponent(eqVal)+sel, {
+    method:'PATCH',
+    prefer:'return=representation',
+    headers:{'Prefer':'return=representation'},
+    body: JSON.stringify(row)
+  });
+}
+async function sbDelete(table, eqField, eqVal){
+  return sbFetch(table+'?'+eqField+'=eq.'+encodeURIComponent(eqVal), {method:'DELETE'});
+}
+
+function getChapters(bookId){
+  const chapters=getData('chapters',[]);
+  const adm=currentUser&&currentUser.role==='admin';
+  const arr=chapters.filter(c=>String(c.book_id)===String(bookId)&&(adm||!isScheduled(c)));
+  return arr.sort((a,b)=>(a.order||0)-(b.order||0)||(String(a.id)<String(b.id)?-1:String(a.id)>String(b.id)?1:0));
+}
+
+function isScheduled(ch){ return !!(ch&&ch.publish_at&&new Date(ch.publish_at).getTime()>Date.now()); }
+function fmtDateTime(iso){ try{return new Date(iso).toLocaleString('ru-RU',{day:'numeric',month:'long',hour:'2-digit',minute:'2-digit'});}catch(_){return iso;} }
+function toLocalInput(iso){ if(!iso)return ''; const d=new Date(iso); const z=n=>String(n).padStart(2,'0'); return d.getFullYear()+'-'+z(d.getMonth()+1)+'-'+z(d.getDate())+'T'+z(d.getHours())+':'+z(d.getMinutes()); }
+// ═══ ЗАГРУЗКА ДАННЫХ ═════════════════════════
+// access_code больше не запрашивается — проверка идёт через RPC check_book_code
+const BOOK_COLS_BASE='id,badge,title,author,genre,meta,tags,desc,cover,access_enabled,price';
+const BOOK_COLS=BOOK_COLS_BASE+',free_chapters,translator';
+function translatorCredit(b,compact=false){
+  const nick=String(b?.translator||'').trim();
+  return nick?'<div class="translator-credit'+(compact?' compact':'')+'"><span>Переводчик:</span> '+esc(nick)+'</div>':'';
+}
+function showLoadError(err){
+  const el=document.getElementById('global-err'); if(!el) return;
+  el.innerHTML='Не удалось обновить часть данных. '+esc(err)+' <button onclick="loadSiteData()" style="margin-left:8px;background:#f5ead6;color:#8b1a1a;border:none;padding:4px 12px;cursor:pointer;font-family:inherit">Повторить</button> <span style="display:block;font-size:.83em;margin-top:5px">Если вы открыли сайт в Telegram, используйте меню ⋮ → «Открыть в браузере». Сохранённые данные могут быть неактуальны.</span>';
+  el.style.display='block';
+}
+function hideLoadError(){ const el=document.getElementById('global-err'); if(el) el.style.display='none'; }
+let _firstLoad=true, _routed=false;
+// ═══ ССЫЛКИ НА КНИГИ И ГЛАВЫ (#/book/1/ch/ID) ═══
+function bookUrl(bookId){ return location.pathname+location.search+'#/book/'+bookId; }
+function chapterUrl(bookId,chId){ return bookUrl(bookId)+'/ch/'+encodeURIComponent(chId); }
+function baseUrl(){ return location.pathname+location.search; }
+function routeFromHash(){
+  const m=(location.hash||'').match(/^#\/book\/(\d+)(?:\/ch\/(.+))?$/);
+  if(!m) return;
+  const bookId=Number(m[1]);
+  if(!getData('books',[]).some(b=>String(b.id)===String(bookId))) return;
+  _navStack.length=0;
+  if(m[2]){
+    let chId;try{chId=decodeURIComponent(m[2]);}catch(_){return;}
+    const idx=getChapters(bookId).findIndex(c=>String(c.id)===chId);
+    if(idx>=0){ currentBookId=bookId; _navStack.push({type:'main'}); openChapter(bookId,idx); return; }
+  }
+  openBookDetail(bookId);
+}
+function openChapterById(bookId,chId){
+  const idx=getChapters(bookId).findIndex(c=>String(c.id)===String(chId));
+  _navStack.length=0;
+  if(idx<0){ openBookDetail(bookId); return; }
+  _navStack.push({type:'main'}); openChapter(bookId,idx);
+}
+async function shareChapter(bookId,chId,title){
+  const url=location.origin+chapterUrl(bookId,chId);
+  try{ if(navigator.share){ await navigator.share({title:title,url:url}); return; } }catch(_){ return; }
+  try{ await navigator.clipboard.writeText(url); _alert('Ссылка скопирована'); }
+  catch(_){ prompt('Скопируйте ссылку:',url); }
+}
+let _siteLoading=false;
+async function loadSiteData(){
+  if(_siteLoading)return;
+  _siteLoading=true;
+  // Cached public metadata is displayed immediately, then refreshed.
+  try {
+    const cached = localStorage.getItem('_siteCache');
+    if(cached){
+      const val = JSON.parse(cached);
+      if(val && Array.isArray(val.books) && !getData('books',[]).length){
+        Object.assign(_cache, val);
+        renderWorksGrid(); renderBlogPosts(); applyTexts();
+        hideLoading();
+      }
+    }
+  } catch(_){ try{localStorage.removeItem('_siteCache');}catch(__){} }
+
+  // Всегда грузим свежее из Supabase
+  // ВАЖНО: RLS на таблице chapters должна разрешать SELECT для anon (все могут читать главы)
+  try {
+    const anon = SUPABASE_ANON_KEY;
+    // Catalog metadata is public; do not make catalog loading depend on a session token.
+    const h = {'apikey':anon,'Authorization':'Bearer '+anon};
+
+    // Загружаем каждую таблицу независимо — ошибка одной не ломает остальные
+    const safeFetch = async (url, extraHeaders) => {
+      let lastErr='Сеть недоступна';
+      for(let attempt=0;attempt<2;attempt++){
+        const ctrl=typeof AbortController!=='undefined'?new AbortController():null;
+        let timer;
+        try{
+          const request=async()=>{
+            const r=await fetch(url,{headers:Object.assign({},h,extraHeaders||{}),signal:ctrl?.signal,cache:'no-store'});
+            const d=await r.json().catch(()=>null);
+            if(r.ok&&Array.isArray(d))return {data:d,error:null};
+            return {data:null,error:String(d?.message||d?.error||('HTTP '+r.status)),status:r.status};
+          };
+          const result=await Promise.race([request(),new Promise((_,reject)=>{timer=setTimeout(()=>{ctrl?.abort();reject(new Error('Таймаут подключения'));},attempt?10000:6000);})]);
+          if(result.data)return result;
+          lastErr=result.error;
+          if(result.status>=400&&result.status<500&&![408,429].includes(result.status))break;
+        }catch(e){lastErr=e?.message||'Ошибка сети';}
+        finally{clearTimeout(timer);}
+        if(!attempt)await new Promise(r=>setTimeout(r,350));
+      }
+      return {data:null,error:lastErr};
+    };
+    // Sequential pagination avoids large parallel bursts in restricted WebViews.
+    const fetchAllChapters=async()=>{
+      const all=[],pageSize=500;
+      for(let offset=0;offset<100000;offset+=pageSize){
+        const res=await safeFetch(SUPABASE_URL+'/rest/v1/chapters?select=id,book_id,title,img,order,date,publish_at&order=order,id&limit='+pageSize+'&offset='+offset);
+        if(res.error)return {data:null,error:res.error};
+        all.push(...res.data);
+        if(res.data.length<pageSize)return {data:all,error:null};
+      }
+      return {data:null,error:'Список глав слишком большой'};
+    };
+
+    const booksP = (async()=>{
+      const res=await safeFetch(SUPABASE_URL+'/rest/v1/books?select='+BOOK_COLS+'&order=id');
+      // Migration is installed. Never silently discard lock/preview metadata.
+      return res;
+    })();
+    // книги отрисовываем, как только пришли — не ждём главы и блог
+    booksP.then(res=>{
+      if(res.data){ _cache['books']=res.data; renderWorksGrid(); hideLoadError(); if(_firstLoad){ _firstLoad=false; hideLoading(); } }
+    });
+    const [booksRes, chaptersRes, postsRes, textsRes] = await Promise.all([
+      booksP,
+      fetchAllChapters(),
+      safeFetch(SUPABASE_URL+'/rest/v1/blog_posts?select=*&order=id.desc'),
+      safeFetch(SUPABASE_URL+'/rest/v1/site_texts?select=*&limit=1'),
+    ]);
+    const failed=[booksRes,chaptersRes,postsRes,textsRes].find(x=>x.error);
+    if(failed)showLoadError(failed.error);else hideLoadError();
+    if(booksRes.error&&!getData('books',[]).length){
+      try{
+        const r=await fetch('public-catalog.json',{cache:'no-cache'});
+        if(r.ok){const snapshot=await r.json();if(Array.isArray(snapshot.books)){_cache['books']=snapshot.books;showLoadError('Показан резервный каталог. Чтение требует подключения.');}}
+      }catch(_){}
+    }
+
+    if(booksRes.data) {
+      _cache['books'] = booksRes.data;
+    }
+    if(booksRes.error) {
+      console.error('❌ books load error:', booksRes.error, '— проверь RLS политики в Supabase!');
+    }
+
+    if(chaptersRes.data) {
+      _cache['chapters'] = chaptersRes.data;
+    } else if(chaptersRes.error) {
+      console.error('chapters load error:', chaptersRes.error);
+    }
+
+    if(postsRes.data) {
+      _cache['blog_posts'] = postsRes.data;
+    } else if(postsRes.error) {
+      console.error('blog_posts load error:', postsRes.error);
+    }
+
+    const textsData = textsRes.data && textsRes.data[0];
+    if(textsData){
+      _cache['home_quote'] = textsData.home_quote || _cache['home_quote'] || '«Если тебе трудно читать — значит, переводчик плохо поработал»';
+      _cache['home_desc'] = textsData.home_desc || _cache['home_desc'] || 'Здесь я публикую любительские переводы китайских новелл.';
+      _cache['about_p1'] = textsData.about_p1 || _cache['about_p1'] || 'Привет! Я — автор проекта «Китайская тарабарщина».';
+      _cache['about_p2'] = textsData.about_p2 || _cache['about_p2'] || 'Перевожу новеллы любимых авторов. Все переводы бесплатны.';
+      if(textsData.about_genres) _cache['about_genres'] = textsData.about_genres;
+    }
+
+    if(booksRes.data&&chaptersRes.data)try{ localStorage.setItem('_siteCache', JSON.stringify({
+      books:_cache['books']||[], chapters:_cache['chapters']||[], blog_posts:_cache['blog_posts']||[],
+      home_quote:_cache['home_quote']||'', home_desc:_cache['home_desc']||'',
+      about_p1:_cache['about_p1']||'', about_p2:_cache['about_p2']||'', about_genres:_cache['about_genres']||''
+    })); localStorage.setItem('_siteCacheTs', Date.now()); }catch(_){}
+
+    renderWorksGrid(); renderBlogPosts(); applyTexts(); renderSaved();
+    if(document.getElementById('page-admin').classList.contains('active')){
+      renderAdminChapters();renderAdminBooks();renderAdminBlogList();renderAdminComments();
+    }
+    if(document.getElementById('page-book').classList.contains('active')&&currentBookId!==null){
+      renderChaptersList(currentBookId);
+    }
+  } catch(err){
+    console.error('Supabase load error:', err);
+    showLoadError(err?.message||'Ошибка подключения');
+  } finally { _siteLoading=false; }
+
+  if(_firstLoad){ _firstLoad=false; hideLoading(); }
+  if(!_routed && getData('books',[]).length && getData('chapters',[]).length){ _routed=true; try{routeFromHash();}catch(e){console.warn('Invalid link',e);}}
+  if(!_cache['comments']) _cache['comments']={};
+  if(!_cache['users']) _cache['users']={};
+}
+
+// ═══ ЗАГРУЗКА ЭКРАНА ══════════════════════════
+const _loadStart = Date.now();
+function hideLoading(){
+  const el=document.getElementById('loading-screen');
+  if(!el||el._hiding)return;
+  el._hiding=true;
+  el.style.animation='none';
+  const elapsed=Date.now()-_loadStart;
+  const delay=Math.max(0,300-elapsed);
+  setTimeout(()=>{
+    if(!el)return;
+    el.style.transition='opacity 0.5s ease';
+    el.style.opacity='0';
+    el.style.pointerEvents='none';
+    setTimeout(()=>{ if(el.parentNode) el.parentNode.removeChild(el); },550);
+  },delay);
+}
+(function(){
+  const phrases = ['Открываем свиток...','Листаем страницы...','Загружаем переводы...','Почти готово...','故事已开始...'];
+  let i = 0;
+  const iv = setInterval(()=>{
+    i++;
+    const el = document.getElementById('ls-status-text');
+    if(!el){ clearInterval(iv); return; }
+    if(i < phrases.length){
+      el.style.opacity='0';
+      setTimeout(()=>{ el.textContent = phrases[i]; el.style.opacity='1'; }, 200);
+    } else { clearInterval(iv); }
+  }, 1100);
+})();
+
+// ═══ AUTH ══════════════════════════════════════
+// Вход через Google: кнопки показываются сами, только когда Google включён в Supabase
+async function googleLogin(){
+  try{
+    const {error}=await sb.auth.signInWithOAuth({provider:'google', options:{redirectTo:location.origin+location.pathname}});
+    if(error) throw error;
+  }catch(e){
+    const m=document.getElementById('login-msg');
+    if(m) showMsg(m,'Не удалось войти через Google: '+(e.message||String(e)),'error');
+  }
+}
+(async function(){
+  try{
+    const r=await fetch(SUPABASE_URL+'/auth/v1/settings',{headers:{apikey:SUPABASE_ANON_KEY}});
+    const j=await r.json();
+    if(j && j.external && j.external.google){
+      ['g-wrap-login','g-wrap-reg'].forEach(function(id){ const el=document.getElementById(id); if(el) el.style.display='block'; });
+    }
+  }catch(_){}
+})();
+async function doLogin(){
+  const email=document.getElementById('login-email').value.trim();
+  const pass=document.getElementById('login-password').value;
+  const msg=document.getElementById('login-msg');
+  if(!email||!pass){showMsg(msg,'Заполните все поля.','error');return;}
+  // Блокируем кнопку и показываем loading
+  const btn=document.querySelector('#login-form .btn-plain.filled');
+  if(btn){btn.disabled=true;btn.textContent='Входим...';}
+  msg.innerHTML='';
+  let success=false;
+  try{
+    const signIn=()=>Promise.race([
+      sb.auth.signInWithPassword({email, password:pass}),
+      new Promise(res=>setTimeout(()=>res({error:{message:'__timeout'}}),10000))
+    ]);
+    let {error} = await signIn();
+    if(error && error.message==='__timeout'){
+      clearStoredSession();
+      ({error} = await signIn());
+      if(error && error.message==='__timeout') error={message:'Сервер не отвечает. Обновите страницу и попробуйте снова.'};
+    }
+    if(error){
+      console.error('login error:', error);
+      let msg_text = 'Ошибка: '+error.message;
+      if(error.message.includes('Invalid') || error.message.includes('invalid') || error.message.includes('credentials')) msg_text='Неверный email или пароль.';
+      if(error.message.includes('Email not confirmed')) msg_text='Email не подтверждён. Проверьте почту или обратитесь к администратору.';
+      if(error.message.includes('Too many')) msg_text='Слишком много попыток. Подождите минуту.';
+      showMsg(msg, msg_text, 'error');
+    } else {
+      // Успех — кнопку не сбрасываем, модал закроется через onAuthStateChange
+      success=true;
+      msg.innerHTML='<div class="msg success">✓ Вход выполнен! Загрузка...</div>';
+    }
+  }finally{
+    // Разблокируем кнопку только при ошибке; при успехе модал сам закроется
+    if(!success && btn){btn.disabled=false;btn.textContent='Войти';}
+  }
+}
+async function doForgotPassword(){
+  const email = document.getElementById('login-email').value.trim();
+  const msg = document.getElementById('forgot-msg');
+  if (!email) { msg.innerHTML='<span style="color:var(--red);font-size:0.88rem">Введите email выше.</span>'; return; }
+  const {error} = await sb.auth.resetPasswordForEmail(email, {
+    redirectTo: window.location.origin + window.location.pathname + '?mode=resetPassword'
+  });
+  if(error) msg.innerHTML='<span style="color:var(--red);font-size:0.88rem">Ошибка: '+esc(error.message)+'</span>';
+  else msg.innerHTML='<span style="color:var(--success);font-size:0.88rem">Письмо отправлено! Проверьте почту.</span>';
+}
+async function doRegister(){
+  const nick=document.getElementById('reg-nickname').value.trim();
+  const email=document.getElementById('reg-email').value.trim();
+  const pass=document.getElementById('reg-password').value;
+  const msg=document.getElementById('register-msg');
+  if(!nick||!email||!pass){showMsg(msg,'Заполните все поля.','error');return;}
+  if(pass.length<6){showMsg(msg,'Пароль — минимум 6 символов.','error');return;}
+  const btn=document.querySelector('#register-form .btn-plain.filled');
+  if(btn){btn.disabled=true;btn.textContent='Создаём аккаунт...';}
+  try{
+    const {data, error} = await sb.auth.signUp({email, password:pass, options:{data:{nickname:nick}}});
+    if(error){
+      showMsg(msg,error.message.includes('already')? 'Email уже зарегистрирован.':'Ошибка: '+error.message,'error');
+      return;
+    }
+    if(data.user){
+      const {error:upsertErr} = await sb.from('users').upsert({id:data.user.id, email, nickname:nick, role:'user', banned:false});
+      if(upsertErr) console.warn('users upsert warning:', upsertErr.message);
+      if(data.session){
+        showMsg(msg,'Добро пожаловать!','success');
+      } else {
+        showMsg(msg,'Аккаунт создан! Проверьте почту и перейдите по ссылке, затем войдите.','success');
+      }
+    } else if(!error){
+      showMsg(msg,'Что-то пошло не так. Попробуйте ещё раз.','error');
+    }
+  }finally{
+    if(btn){btn.disabled=false;btn.textContent='Создать аккаунт';}
+  }
+}
+function clearStoredSession(){
+  const key='sb-'+SUPABASE_URL.split('//')[1].split('.')[0]+'-auth-token';
+  _liveAccessToken=null;
+  ['localStorage','sessionStorage'].forEach(name=>{try{const st=window[name];
+    Object.keys(st).forEach(k=>{ if(k===key||k.startsWith(key)||k.startsWith('sb-')&&k.includes('auth')) st.removeItem(k); });
+  }catch(_){} });
+}
+async function logout(){
+  // Закрываем все Realtime каналы перед выходом
+  if(_commentsChannel){try{sb.removeChannel(_commentsChannel);}catch(_){} _commentsChannel=null;}
+  if(_forumChannel){try{sb.removeChannel(_forumChannel);}catch(_){} _forumChannel=null;}
+  if(typeof _chaptersNotifChannel!=='undefined'&&_chaptersNotifChannel){try{sb.removeChannel(_chaptersNotifChannel);}catch(_){} _chaptersNotifChannel=null;}
+  try{
+    await Promise.race([ sb.auth.signOut({scope:'local'}), new Promise(res=>setTimeout(res,3000)) ]);
+  }catch(e){ console.warn('signOut:',e); }
+  clearStoredSession();
+  currentUser=null; _cache['subs']=[]; _cache['rp']={};
+  renderNav(); showAdminBars(false); renderSaved(); renderWorksGrid();
+  const fbtn=document.getElementById('forum-new-btn'); if(fbtn)fbtn.style.display='none';
+  showPage('main'); showSection('home');
+}
+
+// Слушаем изменения сессии
+sb.auth.onAuthStateChange((event, session) => {
+  _liveAccessToken=session||null;
+  // ВАЖНО: никаких await к Supabase прямо в колбэке — иначе вход/выход зависают навсегда
+  setTimeout(()=>{ handleAuthChange(event, session).catch(e=>console.error('auth handler:',e)); }, 0);
+});
+async function handleAuthChange(event, session){
+  // PASSWORD_RECOVERY — сохраняем токен в памяти для doResetPassword
+  if(event === 'PASSWORD_RECOVERY') {
+    if(session && session.access_token){
+      _recoveryToken = session.access_token;
+      sessionStorage.setItem('_recoveryAt', session.access_token);
+    }
+    document.getElementById('reset-password-modal').classList.add('active');
+    return;
+  }
+  // TOKEN_REFRESHED — токен обновился, просто обновляем uid в currentUser чтобы запросы не падали
+  if(event === 'TOKEN_REFRESHED') {
+    if(session && session.user && currentUser) {
+      // Обновляем uid на случай если он изменился — без перерисовки UI
+      currentUser.uid = session.user.id;
+    }
+    return;
+  }
+
+  if(session && session.user){
+    // При INITIAL_SESSION если currentUser уже установлен — не перерисовываем лишний раз
+    if(event === 'INITIAL_SESSION' && currentUser && currentUser.uid === session.user.id) return;
+
+    const u = session.user;
+    let {data:profile} = await sb.from('users').select('*').eq('id', u.id).maybeSingle();
+    // Если профиля нет — создаём (первый вход после регистрации)
+    if(!profile){
+      const nick = u.user_metadata?.nickname || (u.app_metadata?.provider==='google' ? 'Читатель'+String(u.id).slice(0,4) : u.email.split('@')[0]);
+      await sb.from('users').upsert({id:u.id, email:u.email, nickname:nick, role:'user', banned:false});
+      const res = await sb.from('users').select('*').eq('id', u.id).maybeSingle();
+      profile = res.data;
+    }
+    if(profile && profile.banned){ await sb.auth.signOut(); _alert('Ваш аккаунт заблокирован.'); return; }
+    const isAdmin = profile && profile.role === 'admin';
+    currentUser = {
+      uid: u.id,
+      email: u.email,
+      nickname: profile ? profile.nickname : (u.user_metadata?.nickname || u.email),
+      role: isAdmin ? 'admin' : (profile ? profile.role : 'user'),
+      avatar: profile ? profile.avatar : null
+    };
+    if(profile && profile.saved) _cache['saved_'+currentUser.uid] = profile.saved || [];
+    if(profile && profile.read_progress) _cache['rp'] = profile.read_progress || {};
+    _cache['subs'] = (profile && Array.isArray(profile.subscriptions)) ? profile.subscriptions : [];
+    await loadAccess();
+    closeAuthModal(); renderNav(); showAdminBars(currentUser.role==='admin');
+    // Очищаем поля формы входа
+    try{document.getElementById('login-password').value='';document.getElementById('login-msg').innerHTML='';}catch(_){}
+    renderWorksGrid(); renderBlogPosts(); renderSaved();
+    loadNotifs(); if(!_chaptersNotifChannel) subscribeChapterNotifs();
+    const fbtn = document.getElementById('forum-new-btn');
+    if(fbtn) fbtn.style.display = '';
+  } else {
+    resetAdminMfaSetup();
+    currentUser=null; renderNav(); showAdminBars(false);
+    renderWorksGrid(); renderBlogPosts(); renderSaved();
+    const fbtn = document.getElementById('forum-new-btn');
+    if(fbtn) fbtn.style.display = 'none';
+  }
+}
+
+// ═══ ПРОГРЕСС ЧТЕНИЯ ══════════════════════════
+function getRP(){ return _cache['rp']||{}; }
+async function markRead(bookId,chapIdx,chId){
+  try{ const lc=JSON.parse(localStorage.getItem('_lastCh')||'{}'); lc[bookId]=String(chId); localStorage.setItem('_lastCh',JSON.stringify(lc)); }catch(_){}
+  if(!currentUser)return;
+  const rp=getRP();
+  if(chId!=null) rp['last_'+bookId]=String(chId);
+  if(!rp[bookId]||rp[bookId]<chapIdx+1) rp[bookId]=chapIdx+1;
+  _cache['rp']=rp;
+  await sb.from('users').update({read_progress:rp}).eq('id', currentUser.uid);
+}
+function bookProgress(bookId){
+  const total=getChapters(bookId).length;
+  const read=Math.min(getRP()[bookId]||0, total);
+  const done=read;
+  return {done,read,total,pct:total?Math.round(read/total*100):0};
+}
+
+// ═══ БЕЙДЖ «НОВАЯ» ═══════════════════════════
+function isNew(ch){
+  if(!ch||!ch.date)return false;
+  const mo={'января':0,'февраля':1,'марта':2,'апреля':3,'мая':4,'июня':5,
+    'июля':6,'августа':7,'сентября':8,'октября':9,'ноября':10,'декабря':11};
+  const p=ch.date.trim().split(' ');
+  if(p.length<3)return false;
+  const d=new Date(+p[2],mo[p[1]],+p[0]);
+  return !isNaN(d)&&(Date.now()-d)<7*24*3600*1000;
+}
+
+// ═══ АВАТАРКИ ════════════════════════════════
+async function loadUserAvatar(uid){
+  if(!uid) return null;
+  if(_cache['users'][uid]) return _cache['users'][uid].avatar||null;
+  const {data:_av} = await sb.rpc('get_avatar',{p_uid:String(uid)});
+  const data={avatar:_av||null};
+  const av = data ? data.avatar : null;
+  _cache['users'][uid]={avatar:av};
+  return av;
+}
+
+// ═══ ПРОФИЛЬ ══════════════════════════════════
+function renderProfile(){
+  if(!currentUser){showPage('main');return;}
+  document.getElementById('profile-email').value=currentUser.email;
+  document.getElementById('profile-nickname').value=currentUser.nickname||'';
+  document.getElementById('profile-password').value='';
+  const big=document.getElementById('profile-avatar-big');
+  big.innerHTML=safeImg(currentUser.avatar)?'<img src="'+safeImg(currentUser.avatar)+'">':esc((currentUser.nickname||currentUser.email||'?')[0].toUpperCase());
+  renderAdminMfa();
+}
+let _adminMfaFactor=null;
+function resetAdminMfaSetup(){
+  _adminMfaFactor=null;
+  const qr=document.getElementById('admin-mfa-qr');
+  qr.removeAttribute('src');qr.style.display='none';
+  document.getElementById('admin-mfa-secret').textContent='';
+  document.getElementById('admin-mfa-setup').style.display='none';
+  document.getElementById('admin-mfa-verify').style.display='none';
+  document.getElementById('admin-mfa-code').value='';
+}
+async function renderAdminMfa(){
+  const panel=document.getElementById('admin-mfa-panel');
+  if(!panel)return;
+  resetAdminMfaSetup();
+  const status=document.getElementById('admin-mfa-status'),enroll=document.getElementById('admin-mfa-enroll');
+  panel.style.display=currentUser&&currentUser.role==='admin'?'':'none';
+  if(panel.style.display==='none')return;
+  const uid=currentUser.uid;
+  enroll.style.display='none';
+  status.textContent='Проверка двухфакторной защиты…';
+  try{
+    const [factors,assurance]=await Promise.all([sb.auth.mfa.listFactors(),sb.auth.mfa.getAuthenticatorAssuranceLevel()]);
+    if(!currentUser||currentUser.uid!==uid)return;
+    if(factors.error||assurance.error)throw new Error('Не удалось проверить двухфакторную защиту');
+    const verified=(factors.data?.totp||[]).find(x=>x.status==='verified');
+    if(verified){
+      if(assurance.data?.currentLevel==='aal2'){
+        status.textContent='Двухфакторная защита включена. Текущий вход подтверждён.';
+      }else{
+        status.textContent='Для управления сайтом подтвердите вход кодом из приложения.';
+        _adminMfaFactor=verified.id;
+        document.getElementById('admin-mfa-verify').style.display='';
+      }
+    }else{
+      status.textContent='Двухфакторная защита ещё не настроена. Рекомендуется подключить её для административного аккаунта.';
+      enroll.style.display='';
+    }
+  }catch(e){status.textContent='Не удалось проверить настройку защиты. Обновите страницу.';}
+}
+async function enrollAdminMfa(){
+  if(!currentUser||currentUser.role!=='admin')return;
+  const btn=document.getElementById('admin-mfa-enroll'),msg=document.getElementById('admin-mfa-msg');
+  const uid=currentUser.uid;
+  btn.disabled=true;
+  try{
+    const {data:existing,error:listError}=await sb.auth.mfa.listFactors();
+    if(listError)throw listError;
+    if((existing?.totp||[]).some(x=>x.status==='verified')){await renderAdminMfa();return;}
+    // Only remove incomplete TOTP enrollment for this same signed-in account.
+    for(const f of existing?.all||[]){
+      if(f.factor_type==='totp'&&f.status==='unverified'){
+        const {error}=await sb.auth.mfa.unenroll({factorId:f.id});if(error)throw error;
+      }
+    }
+    const {data,error}=await sb.auth.mfa.enroll({factorType:'totp',friendlyName:'Китайская тарабарщина'});
+    if(error)throw error;
+    if(!data?.id||!data?.totp?.secret)throw new Error('Настройка не получена');
+    if(!currentUser||currentUser.uid!==uid||!document.getElementById('page-profile').classList.contains('active'))return;
+    _adminMfaFactor=data.id;
+    const qr=document.getElementById('admin-mfa-qr');
+    if(typeof data.totp.qr_code==='string'&&data.totp.qr_code.startsWith('data:image/')){
+      qr.src=data.totp.qr_code;qr.style.display='';
+    }
+    document.getElementById('admin-mfa-secret').textContent='Ключ настройки: '+data.totp.secret;
+    document.getElementById('admin-mfa-setup').style.display='';
+    document.getElementById('admin-mfa-verify').style.display='';
+    btn.style.display='none';msg.textContent='';
+  }catch(e){showMsg(msg,'Не удалось подключить защиту: '+(e.message||'ошибка'),'error');}
+  finally{btn.disabled=false;}
+}
+async function verifyAdminMfa(){
+  if(!currentUser||currentUser.role!=='admin'||!_adminMfaFactor)return;
+  const btn=document.getElementById('admin-mfa-confirm'),msg=document.getElementById('admin-mfa-msg');
+  const code=document.getElementById('admin-mfa-code').value.trim();
+  if(!/^\d{6}$/.test(code)){showMsg(msg,'Введите шесть цифр.','error');return;}
+  btn.disabled=true;
+  try{
+    const {error}=await sb.auth.mfa.challengeAndVerify({factorId:_adminMfaFactor,code});
+    if(error)throw error;
+    resetAdminMfaSetup();
+    await renderAdminMfa();
+    showMsg(msg,'Двухфакторный вход подтверждён. Можно открыть админку.','success');
+    renderNav();renderWorksGrid();
+  }catch(e){showMsg(msg,'Код не принят. Проверьте код и время на устройстве.','error');}
+  finally{btn.disabled=false;}
+}
+async function saveProfile(){
+  const nick=document.getElementById('profile-nickname').value.trim();
+  const pass=document.getElementById('profile-password').value;
+  const msg=document.getElementById('profile-msg');
+  if(!nick){showMsg(msg,'Никнейм не может быть пустым.','error');return;}
+  currentUser.nickname=nick;
+  const {error} = await sb.from('users').update({nickname:nick}).eq('id', currentUser.uid);
+  if(error){showMsg(msg,'Ошибка: '+error.message,'error');return;}
+  if(pass){
+    if(pass.length<6){showMsg(msg,'Минимум 6 символов.','error');return;}
+    const {error:pe} = await sb.auth.updateUser({password:pass});
+    if(pe){showMsg(msg,'Ошибка смены пароля: '+pe.message,'error');return;}
+  }
+  renderNav(); showMsg(msg,'Сохранено!','success');
+}
+async function handleAvatarUpload(e){
+  const f=e.target.files[0]; if(!f)return;
+  if(!currentUser) return;
+  // Сброс input — чтобы повторный выбор того же файла тоже срабатывал
+  e.target.value='';
+  try {
+    // Сжимаем картинку перед загрузкой (макс 256x256, всегда jpeg)
+    const compressed = await compressImage(f, 256);
+    // Путь всегда одинаковый — upsert заменит старый файл без ошибок
+    const path = currentUser.uid + '/avatar.jpg';
+    const {error: upErr} = await sb.storage.from('avatars').upload(path, compressed, {upsert: true, contentType: 'image/jpeg'});
+    if(upErr) throw upErr;
+    const {data: urlData} = sb.storage.from('avatars').getPublicUrl(path);
+    const avatarUrl = urlData.publicUrl + '?t=' + Date.now(); // cache bust
+    currentUser.avatar = avatarUrl;
+    // Инвалидируем кэш аватара для этого пользователя
+    if(_cache['users'] && _cache['users'][currentUser.uid]) {
+      _cache['users'][currentUser.uid].avatar = avatarUrl;
+    }
+    await sb.from('users').update({avatar: avatarUrl}).eq('id', currentUser.uid);
+    renderProfile(); renderNav();
+  } catch(err) {
+    _alert('Ошибка загрузки аватара: ' + err.message);
+  }
+}
+
+function compressImage(file, maxSize){
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    const url = URL.createObjectURL(file);
+    img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('Не удалось прочитать изображение')); };
+    img.onload = () => {
+      const canvas = document.createElement('canvas');
+      let w = img.width, h = img.height;
+      if(w > h){ if(w > maxSize){ h = Math.round(h*(maxSize/w)); w = maxSize; } }
+      else { if(h > maxSize){ w = Math.round(w*(maxSize/h)); h = maxSize; } }
+      canvas.width = w; canvas.height = h;
+      canvas.getContext('2d').drawImage(img, 0, 0, w, h);
+      URL.revokeObjectURL(url);
+      canvas.toBlob(blob => { if(blob) resolve(blob); else reject(new Error('canvas.toBlob вернул null')); }, 'image/jpeg', 0.85);
+    };
+    img.src = url;
+  });
+}
+
+// ═══ ТЕКСТЫ САЙТА ═════════════════════════════
+const DEFAULT_GENRES='Романтика, Исторические, Фэнтези, Уся, Дорама, Сянься';
+function applyTexts(){
+  const s=(id,v)=>{const el=document.getElementById(id);if(el)el.textContent=v;};
+  s('home-quote',getData('home_quote','«Если тебе трудно читать — значит, переводчик плохо поработал»'));
+  s('home-desc',getData('home_desc','Здесь я публикую любительские переводы китайских новелл — романтика, исторические драмы, приключения.'));
+  s('about-p1',getData('about_p1','Привет! Я — автор проекта «Китайская тарабарщина».'));
+  s('about-p2',getData('about_p2','Перевожу новеллы любимых авторов. Все переводы бесплатны и публикуются на Фикбуке.'));
+  const gEl=document.getElementById('about-genres');
+  if(gEl){
+    const list=String(getData('about_genres',DEFAULT_GENRES)||'').split(/[,;·\n]+/).map(x=>x.trim()).filter(Boolean).slice(0,30);
+    gEl.innerHTML=(list.length?list:DEFAULT_GENRES.split(', ')).map(g=>'<span class="tag">'+esc(g)+'</span>').join('');
+  }
+}
+
+// ═══ AUTH MODAL ═══════════════════════════════
+function openAuthModal(tab){ switchAuthTo(tab); document.getElementById('auth-modal').classList.add('active'); }
+function closeAuthModal(){
+  document.getElementById('auth-modal').classList.remove('active');
+  // Сбрасываем кнопки на случай если модал закрыли вручную во время загрузки
+  const loginBtn=document.querySelector('#login-form .btn-plain.filled');
+  if(loginBtn){loginBtn.disabled=false;loginBtn.textContent='Войти';}
+  const regBtn=document.querySelector('#register-form .btn-plain.filled');
+  if(regBtn){regBtn.disabled=false;regBtn.textContent='Создать аккаунт';}
+}
+function switchAuthTo(tab){
+  document.getElementById('login-form').style.display=tab==='login'?'':'none';
+  document.getElementById('register-form').style.display=tab==='register'?'':'none';
+}
+
+// ═══ ТЕМА ═════════════════════════════════════
+const THEMES = [
+  { id: 'light',  label: 'Светлая',     dot: '#f5ead6', icon: '☀' },
+  { id: 'sepia',  label: 'Сепия',       dot: '#d4a870', icon: '📜' },
+  { id: 'gray',   label: 'Серая',       dot: '#e0e0e0', icon: '🌫' },
+  { id: 'dark',   label: 'Тёмная',      dot: '#1a1410', icon: '🌙' },
+  { id: 'night',  label: 'Ночная синяя',dot: '#0f1520', icon: '✦' },
+];
+let _currentTheme = 'light';
+function applyTheme(id) {
+  THEMES.forEach(t => document.body.classList.remove(t.id));
+  if (id !== 'light') document.body.classList.add(id);
+  _currentTheme = id;
+  try{localStorage.setItem('theme', id);}catch(_){}
+}
+function toggleTheme(ddId) {
+  ddId = ddId || 'theme-dropdown';
+  const el = document.getElementById(ddId);
+  if (el) el.classList.toggle('open');
+}
+function setTheme(id) {
+  applyTheme(id);
+  document.querySelectorAll('.theme-dropdown').forEach(el => el.classList.remove('open'));
+  renderNav();
+}
+document.addEventListener('click', e => {
+  if (e.target.closest('.theme-toggle') || e.target.closest('.theme-dropdown')) return;
+  document.querySelectorAll('.theme-dropdown').forEach(el => el.classList.remove('open'));
+});
+
+// ═══ БУРГЕР ═══════════════════════════════════
+function toggleBurger(){
+  document.getElementById('burger-btn').classList.toggle('open');
+  document.getElementById('nav-main-links').classList.toggle('open');
+}
+function closeBurger(){
+  const b=document.getElementById('burger-btn'),l=document.getElementById('nav-main-links');
+  if(b)b.classList.remove('open'); if(l)l.classList.remove('open');
+}
+
+// ═══ BOOK MODAL ═══════════════════════════════
+function openBookModal(id){
+  const b=getData('books',[]).find(x=>String(x.id)===String(id)); if(!b)return;
+  const saved=isSavedBook(id);
+  const isAdmin=currentUser&&currentUser.role==='admin';
+  const prog=bookProgress(id);
+  const progHtml=prog.total&&currentUser?
+    '<div style="margin:12px 0 16px">'+
+      '<div class="prog-bar"><div class="prog-fill" style="width:'+prog.pct+'%"></div></div>'+
+      '<div class="prog-label">'+prog.done+' / '+prog.total+' глав ('+prog.pct+'%)</div>'+
+    '</div>':'';
+  const tags = typeof b.tags === 'string' ? b.tags.split(',').map(t=>t.trim()).filter(Boolean) : (b.tags||[]);
+  const coverHtml=b.cover?'<img src="'+esc(b.cover)+'" style="max-width:100%;max-height:200px;object-fit:cover;margin-bottom:14px;border:1px solid var(--divider)">':'';
+  document.getElementById('book-modal-content').innerHTML=
+    coverHtml+
+    '<div class="modal-badge">'+esc(b.badge)+'</div>'+
+    '<div class="modal-title">'+esc(b.title)+'</div>'+
+    '<div class="modal-author">'+esc(b.author)+'</div>'+
+    '<div class="modal-meta">'+esc(b.meta||'')+'</div>'+
+    '<div class="modal-tags">'+tags.map(t=>'<span class="modal-tag">'+esc(t)+'</span>').join('')+'</div>'+
+    translatorCredit(b)+
+    '<div class="modal-desc">'+esc(b.desc||'')+'</div>'+
+    progHtml+
+    '<div class="modal-actions">'+
+      continueBtn(b.id,'btn-plain filled')+
+      (!getLastChapId(b.id)&&!isAdmin&&!isBookUnlocked(b.id)&&freePreviewCount(b.id)>0&&getChapters(b.id).length?'<button class="btn-plain filled" onclick="closeBookModal();_navStack.length=0;_navStack.push({type:\'main\'});openChapter('+b.id+',0)">Читать бесплатно</button>':'')+
+      (currentUser?subBtn(b.id):'')+
+      '<button class="btn-plain'+(getLastChapId(b.id)||(!isAdmin&&!isBookUnlocked(b.id)&&freePreviewCount(b.id)>0&&getChapters(b.id).length)?'':' filled')+'" onclick="closeBookModal();_navStack.length=0;openBookDetail('+b.id+')">Все главы</button>'+
+      '<button class="btn-plain" onclick="toggleSave('+b.id+');closeBookModal()">'+(saved?'✕ Убрать':'+ Сохранить')+'</button>'+
+      (isAdmin?'<button class="btn-plain" onclick="adminEditBookForm('+b.id+');closeBookModal()">✎ Ред.</button>':'')+
+    '</div>';
+  document.getElementById('book-modal').classList.add('active');
+}
+function closeBookModal(){ document.getElementById('book-modal').classList.remove('active'); }
+
+// ═══ КОДОВЫЙ ЗАМОК ДЛЯ ГЛАВ ═══════════════════
+let _pendingAccessAction=null;
+// ═══ ЗАЩИТА ТЕКСТА: невидимая метка покупателя ═══
+const _WM=['\u200B','\u200C','\u200D','\u2060'];
+function wmEncode(hex){
+  let o='\uFEFF';
+  for(const ch of hex){ const v=parseInt(ch,16); if(isNaN(v))continue; o+=_WM[v>>2]+_WM[v&3]; }
+  return o+'\uFEFF';
+}
+function wmDecode(text){
+  const res=[]; const re=/\uFEFF([\u200B\u200C\u200D\u2060]+)\uFEFF/g; let m;
+  while((m=re.exec(text))){ const s=m[1]; let h=''; for(let i=0;i+1<s.length;i+=2){ h+=((_WM.indexOf(s[i])<<2)|_WM.indexOf(s[i+1])).toString(16);} res.push(h); }
+  return [...new Set(res)];
+}
+async function leakPaste(){
+  try{ const t=await navigator.clipboard.readText(); document.getElementById('leak-text').value=t; adminFindLeaker(); }
+  catch(_){ _alert('Браузер не дал доступ к буферу. Кликните в поле и нажмите Ctrl+V.'); }
+}
+async function adminFindLeaker(){
+  const out=document.getElementById('leak-result');
+  const ids=wmDecode(document.getElementById('leak-text').value||'');
+  if(!ids.length){ out.innerHTML='<p style="color:var(--red)">Метка не найдена. Возможно, текст перепечатали вручную или сделали скриншот — тогда ищите email на картинке.</p>'; return; }
+  let html='';
+  for(const h of ids){
+    if(h==='guest'||!/^[0-9a-f]{32}$/.test(h)){ html+='<p>Гость без аккаунта (доступ по коду)</p>'; continue; }
+    const uid=h.replace(/^(.{8})(.{4})(.{4})(.{4})(.{12})$/,'$1-$2-$3-$4-$5');
+    const {data}=await sb.from('users').select('email,nickname').eq('id',uid).maybeSingle();
+    html+='<p><b>'+esc(data?data.email:uid)+'</b>'+(data&&data.nickname?' ('+esc(data.nickname)+')':'')+'</p>';
+  }
+  out.innerHTML='<p>Текст скопирован из аккаунта:</p>'+html;
+}
+// запрет копирования в платных главах
+['copy','cut','contextmenu','dragstart','selectstart'].forEach(ev=>document.addEventListener(ev,e=>{
+  if(e.target&&e.target.closest&&e.target.closest('#chapter-content.protected')) e.preventDefault();
+},true));
+document.addEventListener('keydown',e=>{
+  const _pc=document.querySelector('#chapter-content.protected');
+  if(!_pc||!_pc.offsetParent) return;
+  const _t=e.target; if(_t&&(_t.tagName==='INPUT'||_t.tagName==='TEXTAREA'||_t.isContentEditable)) return;
+  const k=(e.key||'').toLowerCase();
+  if((e.ctrlKey||e.metaKey)&&['c','x','a','s','p','u'].includes(k)) e.preventDefault();
+},true);
+function getBookCode(bookId){ try{ return (JSON.parse(localStorage.getItem('_bookCodes')||'{}'))[String(bookId)]||null; }catch(_){ return null; } }
+function setBookCode(bookId,code){ try{ const m=JSON.parse(localStorage.getItem('_bookCodes')||'{}'); m[String(bookId)]=code; localStorage.setItem('_bookCodes',JSON.stringify(m)); }catch(_){} }
+function getUnlockedBooks(){
+  try{return JSON.parse(localStorage.getItem('_unlockedBooks')||'{}');}catch(_){return {};}
+}
+function freePreviewCount(bookId){
+  const b=getData('books',[]).find(x=>String(x.id)===String(bookId));
+  const n=Number(b&&b.free_chapters);
+  return b&&b.access_enabled&&Number.isSafeInteger(n)&&n>0?Math.min(n,100000):0;
+}
+function isFreePreviewChapter(bookId,chapIdx){
+  const n=freePreviewCount(bookId);
+  const chapters=getChapters(bookId),ch=chapters[chapIdx];
+  if(!n||!ch||isScheduled(ch))return false;
+  const published=chapters.filter(c=>!isScheduled(c));
+  const rank=published.findIndex(c=>String(c.id)===String(ch.id));
+  return rank>=0&&rank<n;
+}
+function firstLockedChapter(bookId){
+  if((currentUser&&currentUser.role==='admin')||isBookUnlocked(bookId))return -1;
+  return getChapters(bookId).findIndex((ch,i)=>!isScheduled(ch)&&!isFreePreviewChapter(bookId,i));
+}
+function previewPurchaseButton(bookId,idx,label){
+  return '<button class="btn-plain filled" onclick="openChapter('+Number(bookId)+','+idx+')">'+esc(label)+'</button>';
+}
+function isBookUnlocked(bookId){
+  const b=getData('books',[]).find(x=>String(x.id)===String(bookId));
+  if(!b||!b.access_enabled) return true;
+  if((_cache['access']||[]).some(x=>String(x)===String(bookId))) return true;
+  const unlocked=getUnlockedBooks();
+  return unlocked[String(bookId)]===true;
+}
+// ═══ ОПЛАТА (Platega) ═══
+async function loadAccess(){
+  if(!currentUser){ _cache['access']=[]; return; }
+  const {data}=await sb.from('book_access').select('book_id').eq('user_id',currentUser.uid);
+  _cache['access']=(data||[]).map(r=>r.book_id);
+}
+async function buyBook(method){
+  const pa=_pendingAccessAction; if(!pa) return;
+  const msg=document.getElementById('access-msg');
+  if(!currentUser){ closeAccessModal(); openAuthModal('login'); return; }
+  msg.innerHTML='<p style="color:var(--muted)">Создаём платёж…</p>';
+  const {data,error}=await sb.functions.invoke('platega-create',{body:{book_id:Number(pa.bookId),method,return_url:location.origin+location.pathname}});
+  if(error||!data||data.error){ msg.innerHTML='<p style="color:var(--red)">'+((data&&data.error)?esc(data.error):'Онлайн-оплата скоро будет доступна. Пока можно получить доступ по коду — напишите на chinesetarabarshchina@gmail.com')+'</p>'; return; }
+  if(data.already){ await loadAccess(); closeAccessModal(); openBookDetail(pa.bookId); return; }
+  try{ sessionStorage.setItem('_payBook',String(pa.bookId)); }catch(_){}
+  location.href=data.redirect;
+}
+async function checkPaymentReturn(){
+  const q=new URLSearchParams(location.search);
+  const id=q.get('paid'), fail=q.get('payfail');
+  if(!id&&!fail) return;
+  try{history.replaceState({},'',location.pathname);}catch(_){}
+  if(fail){ _alert('Оплата не прошла. Попробуйте ещё раз.'); return; }
+  // ждём вебхук от Platega (обычно несколько секунд)
+  for(let i=0;i<20;i++){
+    if(!currentUser){ await new Promise(r=>setTimeout(r,1000)); continue; }
+    await loadAccess();
+    if(isBookUnlocked(id)){ _alert('Оплата прошла — доступ открыт!'); renderWorksGrid(); _navStack.length=0; openBookDetail(Number(id)); return; }
+    await new Promise(r=>setTimeout(r,3000));
+  }
+  _alert('Платёж ещё обрабатывается. Доступ откроется автоматически — обновите страницу через пару минут.');
+}
+function requireBookAccess(bookId, action){
+  _pendingAccessAction={bookId,action};
+  const msgEl=document.getElementById('access-msg'); if(msgEl)msgEl.innerHTML='';
+  const inp=document.getElementById('access-code-input'); if(inp)inp.value='';
+  const b=getData('books',[]).find(x=>String(x.id)===String(bookId));
+  const buy=document.getElementById('access-buy');
+  if(buy){
+    buy.innerHTML=(b&&b.price)?'<a class="buy-banner" href="pay.html?book='+encodeURIComponent(b.id)+'">'+
+      '<span class="bb-l"><span class="bb-tag">Полный доступ навсегда</span><span class="bb-t">Открыть все главы</span><span class="bb-s">Разовая оплата по СБП · доступ сразу</span></span>'+
+      '<span class="bb-r"><span class="bb-p">'+esc(Number(b.price).toLocaleString('ru-RU'))+' ₽</span><span class="bb-b">Купить →</span></span></a>'+
+      '<div class="bb-or"><span>или введите код</span></div>':'';
+  }
+  document.getElementById('access-modal').classList.add('active');
+  setTimeout(()=>{const i=document.getElementById('access-code-input'); if(i)i.focus();},50);
+}
+function closeAccessModal(){
+  document.getElementById('access-modal').classList.remove('active');
+  _pendingAccessAction=null;
+}
+async function submitAccessCode(){
+  if(!_pendingAccessAction) return closeAccessModal();
+  const {bookId,action}=_pendingAccessAction;
+  const entered=(document.getElementById('access-code-input').value||'').trim();
+  const {data:ok,error}=await sb.rpc('check_book_code',{p_book_id:Number(bookId),p_code:entered});
+  if(error){ document.getElementById('access-msg').innerHTML='<p style="color:var(--red)">Ошибка проверки: '+esc(error.message)+'</p>'; return; }
+  if(ok===true){
+    setBookCode(bookId,entered);
+    if(currentUser){ try{ await sb.rpc('redeem_book_code',{p_book_id:Number(bookId),p_code:entered}); await loadAccess(); }catch(_){} }
+    const unlocked=getUnlockedBooks();
+    unlocked[String(bookId)]=true;
+    try{localStorage.setItem('_unlockedBooks',JSON.stringify(unlocked));}catch(_){}
+    _pendingAccessAction=null;
+    document.getElementById('access-modal').classList.remove('active');
+    if(action)action();
+  } else {
+    document.getElementById('access-msg').innerHTML='<p style="color:var(--red)">Неверный код. Попробуйте снова.</p>';
+  }
+}
+
+// ═══ BOOK DETAIL ══════════════════════════════
+function openBookDetail(bookId){
+  const b0=getData('books',[]).find(x=>String(x.id)===String(bookId)); if(!b0)return;
+  const isAdmin0=currentUser&&currentUser.role==='admin';
+  if(!isAdmin0 && !isBookUnlocked(bookId) && !freePreviewCount(bookId)){
+    requireBookAccess(bookId, ()=>_openBookDetailInner(bookId));
+    return;
+  }
+  _openBookDetailInner(bookId);
+}
+function _openBookDetailInner(bookId){
+  currentBookId=bookId;
+  const b=getData('books',[]).find(x=>String(x.id)===String(bookId)); if(!b)return;
+  _chList={bookId:bookId,q:'',page:-1};
+  renderBookHeader(b);
+  renderChaptersList(bookId);
+  _navStack.push({type:'main'});
+  try{history.pushState({page:'book',bookId},'',bookUrl(bookId));}catch(_){}
+  showPageRaw('book');
+}
+
+function renderBookHeader(b){
+  const isAdmin=currentUser&&currentUser.role==='admin';
+  document.getElementById('book-detail-header').innerHTML=
+    '<button class="btn-plain" onclick="goBack()" style="margin-bottom:16px">← Назад</button>'+
+    '<div class="section-tag">Произведение</div><h2>'+esc(b.title)+'</h2>'+
+    '<p style="color:var(--muted);font-style:italic">'+esc(b.author)+'</p>'+translatorCredit(b,true)+
+    (b.access_enabled?'<p style="color:var(--gold);font-size:0.82rem;margin-top:4px">'+(isAdmin||isBookUnlocked(b.id)?'Полный доступ открыт':(freePreviewCount(b.id)?'Первые '+Math.min(freePreviewCount(b.id),getChapters(b.id).filter(c=>!isScheduled(c)).length)+' гл. бесплатно · далее полный доступ':'🔒 Главы закрыты кодом доступа'))+'</p>':'')+
+    (!isAdmin&&!isBookUnlocked(b.id)&&freePreviewCount(b.id)>0&&firstLockedChapter(b.id)>=0?'<div style="margin-top:12px">'+previewPurchaseButton(b.id,firstLockedChapter(b.id),b.price?'Открыть все главы · '+Number(b.price).toLocaleString('ru-RU')+' ₽':'Открыть все главы')+'</div>':'')+
+    '<div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:10px">'+continueBtn(b.id,'btn-plain filled')+(currentUser?subBtn(b.id):'')+
+    (isAdmin?'<button class="btn-plain" onclick="showPage(\'admin\');initAdminPage();switchAdminTab(\'chapters\')">+ Добавить главу</button>':'')+'</div>'+
+    '<input type="text" id="chapters-search" placeholder="Поиск главы по названию или номеру…" value="'+esc(_chList.q||'')+'" oninput="chSearch(this.value)" style="width:100%;margin-top:22px;background:var(--form-bg);border:1px solid var(--divider);padding:10px 14px;font-family:\'EB Garamond\',serif;font-size:1rem;color:var(--ink);outline:none">';
+}
+// ═══ ПРИЛОЖЕНИЕ (PWA) ═══
+let _installEvt=null;
+const _isStandalone=()=>window.matchMedia('(display-mode: standalone)').matches||navigator.standalone===true;
+function showInstallLinks(on){ document.querySelectorAll('.install-link').forEach(a=>a.style.display=on?'':'none'); }
+if('serviceWorker' in navigator && location.protocol==='https:'){
+  const register=()=>navigator.serviceWorker.register('sw.js').catch(e=>console.warn('sw:',e));
+  if(document.readyState==='complete')register();else window.addEventListener('load',register,{once:true});
+}
+window.addEventListener('beforeinstallprompt',e=>{ e.preventDefault(); _installEvt=e; showInstallLinks(true); });
+window.addEventListener('appinstalled',()=>{ _installEvt=null; showInstallLinks(false); });
+onSiteDomReady(()=>{
+  // на iPhone и в браузерах без автоустановки показываем ссылку с инструкцией
+  if(!_isStandalone()) showInstallLinks(true);
+});
+const INSTALL_GUIDES={
+  chrome:{name:'Chrome',html:'<p><b>Android, Google Chrome</b></p><ol style="padding-left:20px"><li>Откройте сайт в Chrome.</li><li>Нажмите <b>⋮</b> в правом верхнем углу.</li><li>Выберите <b>«Установить приложение»</b> (или «Добавить на главный экран» → <b>«Установить»</b>).</li><li>На рабочем столе появится иконка с драконом.</li></ol>'},
+  safari:{name:'iPhone',html:'<p><b>iPhone / iPad, Safari</b></p><ol style="padding-left:20px"><li>Откройте сайт именно в <b>Safari</b>.</li><li>Нажмите <b>«Поделиться»</b> — квадрат со стрелкой вверх внизу экрана.</li><li>Пролистайте и выберите <b>«На экран „Домой“»</b>.</li><li>Нажмите <b>«Добавить»</b>.</li></ol>'},
+  yandex:{name:'Яндекс',html:'<p><b>Яндекс Браузер (с Алисой)</b></p><ol style="padding-left:20px"><li>Откройте сайт в Яндекс Браузере.</li><li>Нажмите <b>⋮</b> (три точки) в строке адреса или внизу.</li><li>Выберите <b>«Добавить ярлык»</b> / <b>«Установить приложение»</b>.</li><li>Подтвердите — иконка появится на рабочем столе.</li></ol>'},
+  tg:{name:'Telegram',html:'<p><b>Если вы читаете из Telegram</b></p><p>Внутри Telegram установить нельзя. Нажмите <b>⋮</b> вверху → <b>«Открыть в браузере»</b> и установите оттуда по инструкции для своего браузера.</p>'}
+};
+function installTab(k){
+  document.querySelectorAll('.inst-tab').forEach(b=>b.classList.toggle('on',b.dataset.k===k));
+  document.getElementById('install-guide').innerHTML=INSTALL_GUIDES[k].html;
+}
+async function installApp(){
+  const ua=navigator.userAgent;
+  const tg=/Telegram/i.test(ua)||!!(window.Telegram&&window.Telegram.WebApp&&window.Telegram.WebApp.initData);
+  const def= tg?'tg' : /iphone|ipad|ipod/i.test(ua)?'safari' : /YaBrowser|YaSearch|Yandex/i.test(ua)?'yandex' : 'chrome';
+  const oneClick=_installEvt?'<button class="btn-plain filled" style="width:100%;margin-bottom:18px" onclick="doInstallPrompt()">📲 Установить в один клик</button>':'';
+  document.getElementById('install-body').innerHTML=
+    '<p style="color:var(--muted);font-size:0.92rem;margin-bottom:14px">Сайт можно поставить на телефон как приложение: иконка на рабочем столе, открывается сразу, без адресной строки. Это <b>не расширение и не APK</b> — никаких разрешений, удаляется как обычная иконка.</p>'+
+    oneClick+
+    '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:14px">'+
+      Object.keys(INSTALL_GUIDES).map(k=>'<button class="rtb-btn inst-tab" data-k="'+k+'" onclick="installTab(\''+k+'\')">'+INSTALL_GUIDES[k].name+'</button>').join('')+
+    '</div><div id="install-guide"></div>';
+  installTab(def);
+  document.getElementById('install-modal').classList.add('active');
+}
+async function doInstallPrompt(){
+  if(!_installEvt) return;
+  _installEvt.prompt();
+  const {outcome}=await _installEvt.userChoice;
+  if(outcome==='accepted'){ _installEvt=null; showInstallLinks(false); document.getElementById('install-modal').classList.remove('active'); }
+}
+
+// ═══ ОПЕЧАТКИ ═══
+let _typoText='';
+document.addEventListener('selectionchange',()=>{
+  const btn=document.getElementById('typo-btn'); if(!btn) return;
+  const pg=document.getElementById('page-chapter');
+  const sel=window.getSelection&&window.getSelection();
+  const content=document.getElementById('chapter-content');
+  const txt=sel?String(sel).trim():'';
+  if(pg&&pg.classList.contains('active')&&txt.length>1&&txt.length<1000&&sel.anchorNode&&content&&content.contains(sel.anchorNode)){
+    _typoText=txt; btn.style.display='block';
+  } else if(!txt){ btn.style.display='none'; }
+});
+function openTypoModal(){
+  if(!_typoText) return;
+  document.getElementById('typo-btn').style.display='none';
+  document.getElementById('typo-fragment').textContent=_typoText;
+  document.getElementById('typo-comment').value='';
+  document.getElementById('typo-msg').innerHTML='';
+  document.getElementById('typo-modal').classList.add('active');
+}
+function closeTypoModal(){ document.getElementById('typo-modal').classList.remove('active'); }
+async function submitTypo(){
+  const msg=document.getElementById('typo-msg');
+  const ch=getChapters(currentBookId)[currentChapIdx];
+  if(!ch||!_typoText){ closeTypoModal(); return; }
+  const btn=document.querySelector('#typo-modal .btn-plain.filled'); if(btn) btn.disabled=true;
+  const {error}=await sb.from('typo_reports').insert({
+    book_id:Number(currentBookId), chapter_id:String(ch.id), chapter_title:ch.title,
+    fragment:_typoText.slice(0,1000), comment:(document.getElementById('typo-comment').value||'').trim().slice(0,1000)||null,
+    user_uid:currentUser?currentUser.uid:null, nickname:currentUser?(currentUser.nickname||currentUser.email):'Гость'
+  });
+  if(btn) btn.disabled=false;
+  if(error){ showMsg(msg,'Ошибка: '+error.message,'error'); return; }
+  showMsg(msg,'Спасибо! Сообщение отправлено.','success');
+  _typoText=''; try{window.getSelection().removeAllRanges();}catch(_){}
+  setTimeout(closeTypoModal,1200);
+}
+async function renderAdminTypos(){
+  const list=document.getElementById('admin-typos-list'); if(!list) return;
+  const showRes=document.getElementById('typos-show-resolved').checked;
+  let q=sb.from('typo_reports').select('*').order('created_at',{ascending:false}).limit(200);
+  if(!showRes) q=q.eq('resolved',false);
+  const {data,error}=await q;
+  if(error){ list.innerHTML='<p style="color:var(--red)">Ошибка: '+esc(error.message)+'</p>'; return; }
+  const books=getData('books',[]);
+  const open=(data||[]).filter(t=>!t.resolved).length;
+  const tabEl=document.querySelectorAll('.admin-tab')[6];
+  if(tabEl) tabEl.innerHTML='Опечатки'+(open?' <span class="admin-notif-dot"></span>':'');
+  if(!data||!data.length){ list.innerHTML='<p style="color:var(--muted)">Сообщений нет 🎉</p>'; return; }
+  list.innerHTML=data.map(t=>{
+    const b=books.find(x=>String(x.id)===String(t.book_id))||{};
+    return '<div class="comment-admin" style="'+(t.resolved?'opacity:0.55':'')+'"><div style="flex:1;min-width:0">'+
+      '<div class="notif-source">📖 '+esc(b.title||('Книга '+t.book_id))+' · '+esc(t.chapter_title||'')+'</div>'+
+      '<div style="font-style:italic;margin:6px 0;border-left:2px solid var(--red);padding-left:8px">'+esc(t.fragment)+'</div>'+
+      (t.comment?'<div style="font-size:0.92rem">💬 '+esc(t.comment)+'</div>':'')+
+      '<div style="font-size:0.75rem;color:var(--muted);margin-top:4px">'+esc(t.nickname||'')+' · '+esc(new Date(t.created_at).toLocaleString('ru-RU'))+'</div>'+
+      '</div><div style="display:flex;flex-direction:column;gap:6px">'+
+      '<button class="btn-sm" onclick="openTypoChapter('+Number(t.book_id)+',\''+jsq(t.chapter_id)+'\')">Открыть</button>'+
+      '<button class="btn-sm" onclick="resolveTypo(\''+jsq(t.id)+'\','+!t.resolved+')">'+(t.resolved?'Вернуть':'✓ Исправлено')+'</button>'+
+      '<button class="btn-sm danger" onclick="deleteTypo(\''+jsq(t.id)+'\')">✕</button></div></div>';
+  }).join('');
+}
+function openTypoChapter(bookId,chId){ openChapterById(bookId,chId); }
+async function resolveTypo(id,val){ await sb.from('typo_reports').update({resolved:val}).eq('id',id); renderAdminTypos(); }
+async function deleteTypo(id){ _confirmAsync('Удалить сообщение?',async ok=>{ if(!ok)return; await sb.from('typo_reports').delete().eq('id',id); renderAdminTypos(); }); }
+
+// ═══ ПОДПИСКИ НА КНИГИ ═══
+function getSubs(){ return _cache['subs']||[]; }
+function isSubbed(bookId){ return getSubs().some(x=>String(x)===String(bookId)); }
+function subBtn(bookId){
+  return '<button class="btn-plain" id="sub-btn-'+bookId+'" onclick="toggleSub('+bookId+')">'+(isSubbed(bookId)?'🔕 Отписаться':'🔔 Подписаться')+'</button>';
+}
+async function toggleSub(bookId){
+  if(!currentUser){ openAuthModal('login'); return; }
+  let subs=getSubs().slice();
+  if(isSubbed(bookId)) subs=subs.filter(x=>String(x)!==String(bookId)); else subs.push(Number(bookId));
+  _cache['subs']=subs;
+  document.querySelectorAll('#sub-btn-'+bookId).forEach(b=>b.textContent=isSubbed(bookId)?'🔕 Отписаться':'🔔 Подписаться');
+  const {error}=await sb.from('users').update({subscriptions:subs}).eq('id',currentUser.uid);
+  if(error) _alert('Не удалось сохранить подписку: '+error.message);
+  loadNotifs();
+}
+
+// ═══ ПРОДОЛЖИТЬ ЧТЕНИЕ ═══
+function getLastChapId(bookId){
+  const rp=getRP();
+  if(rp['last_'+bookId]) return rp['last_'+bookId];
+  try{ return (JSON.parse(localStorage.getItem('_lastCh')||'{}'))[bookId]||null; }catch(_){ return null; }
+}
+function continueBtn(bookId,cls){
+  const id=getLastChapId(bookId); if(!id) return '';
+  const chs=getChapters(bookId);
+  const idx=chs.findIndex(c=>String(c.id)===String(id)); if(idx<0) return '';
+  // если глава дочитана и есть следующая — предлагаем следующую
+  return '<button class="'+cls+'" onclick="closeBookModal();_navStack.length=0;_navStack.push({type:\'main\'});openChapter('+bookId+','+idx+')">▶ Продолжить: '+esc(chs[idx].title.length>40?chs[idx].title.slice(0,40)+'…':chs[idx].title)+'</button>';
+}
+// ═══ СПИСОК ГЛАВ: поиск + страницы по 50 ═══
+const CH_PAGE=50;
+let _chList={bookId:null,q:'',page:-1};
+let _chSearchTimer=null;
+function chSearch(v){
+  clearTimeout(_chSearchTimer);
+  _chSearchTimer=setTimeout(()=>{ _chList.q=v.trim(); _chList.page=0; renderChaptersList(_chList.bookId); },200);
+}
+function chPage(p){ _chList.page=p; renderChaptersList(_chList.bookId); const l=document.getElementById('chapters-list'); if(l) try{l.scrollIntoView({behavior:'smooth'});}catch(_){} }
+function renderChaptersList(bookId){
+  if(_chList.bookId!==bookId) _chList={bookId:bookId,q:'',page:-1};
+  const all=getChapters(bookId);
+  const isAdmin=currentUser&&currentUser.role==='admin';
+  const readCount=getRP()[bookId]||0;
+  const list=document.getElementById('chapters-list');
+  if(!all.length){list.innerHTML='<li style="color:var(--muted);padding:20px 0">Глав пока нет.</li>';return;}
+  const q=(_chList.q||'').toLowerCase();
+  const items=all.map((ch,idx)=>({ch,idx})).filter(x=>!q||(x.ch.title||'').toLowerCase().includes(q)||String(x.idx+1)===q);
+  const pages=Math.max(1,Math.ceil(items.length/CH_PAGE));
+  if(_chList.page<0){ // по умолчанию — страница с последней читаемой главой
+    const last=getLastChapId(bookId);
+    const li=last?items.findIndex(x=>String(x.ch.id)===String(last)):-1;
+    _chList.page=li>=0?Math.floor(li/CH_PAGE):0;
+  }
+  if(_chList.page>=pages) _chList.page=pages-1;
+  const slice=items.slice(_chList.page*CH_PAGE,(_chList.page+1)*CH_PAGE);
+  let html=slice.length?slice.map(({ch,idx})=>
+    '<li>'+
+      '<span class="chapter-link" onclick="openChapter('+bookId+','+idx+')" style="'+(idx<readCount?'color:var(--muted)':'')+'">' +
+        esc(ch.title)+
+        (isScheduled(ch)?'<span class="badge-new" style="background:var(--muted)">⏰ '+esc(fmtDateTime(ch.publish_at))+'</span>':(isNew(ch)?'<span class="badge-new">Новая</span>':''))+
+        (isFreePreviewChapter(bookId,idx)?' <span style="color:var(--gold);font-size:0.78rem;white-space:nowrap">Бесплатно</span>':(!isAdmin&&!isBookUnlocked(bookId)?' <span style="color:var(--muted);font-size:0.78rem;white-space:nowrap">🔒 Платная</span>':''))+
+        (idx<readCount?' <span style="color:var(--gold);font-size:0.75rem">✓</span>':'')+
+      '</span>'+
+      '<span class="chapter-date">'+esc(ch.date)+'</span>'+
+      (isAdmin?'<button class="btn-sm" onclick="adminEditChapterFromReader('+bookId+','+idx+')">✎</button>'+
+               '<button class="btn-sm danger" onclick="adminDeleteChapter('+bookId+',\''+ch.id+'\')">✕</button>':'')+
+    '</li>'+
+    (!isAdmin&&!isBookUnlocked(bookId)&&isFreePreviewChapter(bookId,idx)&&firstLockedChapter(bookId)===idx+1?'<li style="display:block;padding:18px 0"><div class="locked-notice" style="margin:0"><p>Бесплатный отрывок заканчивается здесь.</p>'+previewPurchaseButton(bookId,idx+1,'Продолжить чтение →')+'</div></li>':'')).join(''):'<li style="color:var(--muted);padding:20px 0">Ничего не найдено.</li>';
+  if(pages>1){
+    let opts='';
+    for(let i=0;i<pages;i++){ const a=i*CH_PAGE+1, z=Math.min((i+1)*CH_PAGE,items.length); opts+='<option value="'+i+'"'+(i===_chList.page?' selected':'')+'>'+(q?a+'–'+z:'Главы '+(items[i*CH_PAGE].idx+1)+'–'+(items[z-1].idx+1))+'</option>'; }
+    html+='<li style="justify-content:center;gap:10px;border-bottom:none;padding-top:20px">'+
+      '<button class="btn-sm" '+(_chList.page===0?'disabled style="opacity:0.4"':'')+' onclick="chPage('+(_chList.page-1)+')">←</button>'+
+      '<select onchange="chPage(+this.value)" style="background:var(--form-bg);border:1px solid var(--divider);color:var(--ink);padding:5px 8px;font-family:\'EB Garamond\',serif">'+opts+'</select>'+
+      '<button class="btn-sm" '+(_chList.page>=pages-1?'disabled style="opacity:0.4"':'')+' onclick="chPage('+(_chList.page+1)+')">→</button></li>';
+  }
+  list.innerHTML=html;
+}
+function _oldRenderChaptersList(bookId){
+  const chs=getChapters(bookId);
+  const isAdmin=currentUser&&currentUser.role==='admin';
+  const readCount=getRP()[bookId]||0;
+  const list=document.getElementById('chapters-list');
+  if(!chs.length){list.innerHTML='<li style="color:var(--muted);padding:20px 0">Глав пока нет.</li>';return;}
+  list.innerHTML=chs.map((ch,idx)=>
+    '<li>'+
+      '<span class="chapter-link" onclick="openChapter('+bookId+','+idx+')" style="'+(idx<readCount?'color:var(--muted)':'')+'">' +
+        esc(ch.title)+
+        (isNew(ch)?'<span class="badge-new">Новая</span>':'')+
+        (idx<readCount?' <span style="color:var(--gold);font-size:0.75rem">✓</span>':'')+
+      '</span>'+
+      '<span class="chapter-date">'+esc(ch.date)+'</span>'+
+      (isAdmin?'<button class="btn-sm" onclick="adminEditChapterFromReader('+bookId+','+idx+')">✎</button>'+
+               '<button class="btn-sm danger" onclick="adminDeleteChapter('+bookId+',\''+ch.id+'\')">✕</button>':'')+
+    '</li>').join('');
+}
+
+// ═══ READER SETTINGS ══════════════════════════
+function applyRS(){
+  const c=document.getElementById('chapter-content'); if(!c)return;
+  c.style.fontSize=RS.fontSize+'px';
+  c.style.lineHeight=RS.lineHeight;
+  c.style.fontFamily=RS.fontFamily==='sans'?'Arial,Helvetica,sans-serif':'EB Garamond,Georgia,serif';
+  c.querySelectorAll('p').forEach(p=>{ p.style.fontSize=RS.fontSize+'px'; p.style.lineHeight=RS.lineHeight; });
+  try{localStorage.setItem('rs',JSON.stringify(RS));}catch(_){}
+  document.querySelectorAll('[data-rs-lh]').forEach(b=>b.classList.toggle('on',parseFloat(b.getAttribute('data-rs-lh'))===RS.lineHeight));
+  document.querySelectorAll('[data-rs-ff]').forEach(b=>b.classList.toggle('on',b.getAttribute('data-rs-ff')===RS.fontFamily));
+  const fv=document.getElementById('rs-fv'); if(fv)fv.textContent=RS.fontSize+'px';
+}
+function toggleReaderNight(){
+  const isNight=_currentTheme==='dark'||_currentTheme==='night';
+  if(isNight){ let p='light'; try{p=localStorage.getItem('_dayTheme')||'light';}catch(_){} setTheme(p); }
+  else { try{localStorage.setItem('_dayTheme',_currentTheme);}catch(_){} setTheme('dark'); }
+  const b=document.getElementById('rtb-night'); if(b) b.textContent=(_currentTheme==='dark'||_currentTheme==='night')?'☀ День':'🌙 Ночь';
+}
+function rsSize(d){ RS.fontSize=Math.min(36,Math.max(14,RS.fontSize+d)); applyRS(); }
+function rsLH(v){ RS.lineHeight=v; applyRS(); }
+function rsFF(v){ RS.fontFamily=v; applyRS(); }
+
+// ═══ CHAPTER READER ═══════════════════════════
+async function openChapter(bookId,chapIdx){
+  const isAdmin0=currentUser&&currentUser.role==='admin';
+  if(!getChapters(bookId)[chapIdx])return;
+  if(!isAdmin0 && !isBookUnlocked(bookId) && !isFreePreviewChapter(bookId,chapIdx)){
+    requireBookAccess(bookId, ()=>openChapter(bookId,chapIdx));
+    return;
+  }
+  return _openChapterInner(bookId,chapIdx);
+}
+async function _openChapterInner(bookId,chapIdx){
+  currentBookId=bookId; currentChapIdx=chapIdx;
+  const b=getData('books',[]).find(x=>String(x.id)===String(bookId));
+  const chs=getChapters(bookId);
+  const ch=chs[chapIdx]; if(!ch)return;
+  const isAdmin=currentUser&&currentUser.role==='admin';
+
+  document.getElementById('chapter-nav').innerHTML='';
+  document.getElementById('chapter-header').innerHTML=
+    '<button class="btn-plain" onclick="goBack()" style="margin-bottom:16px">← К списку глав</button>'+
+    '<div class="section-tag">'+esc(b?b.title:'')+'</div>'+
+    '<h2>'+esc(ch.title)+'</h2>'+
+    '<p style="font-size:0.82rem;color:var(--muted)">'+esc(ch.date)+'<span id="ch-readtime"></span></p>'+
+    (isAdmin?'<button class="btn-plain" style="margin-top:8px" onclick="adminEditChapterFromReader('+bookId+','+chapIdx+')">✎ Редактировать</button>':'')+
+    '<div class="reader-toolbar">'+
+      '<span class="rtb-label">Шрифт</span>'+
+      '<div class="rtb-group">'+
+        '<button class="rtb-btn" onclick="rsSize(-1)">A−</button>'+
+        '<span class="rtb-val" id="rs-fv">'+RS.fontSize+'px</span>'+
+        '<button class="rtb-btn" onclick="rsSize(+1)">A+</button>'+
+      '</div>'+
+      '<div class="rtb-group">'+
+        '<button class="rtb-btn" data-rs-ff="serif" onclick="rsFF(\'serif\')">С засечками</button>'+
+        '<button class="rtb-btn" data-rs-ff="sans" onclick="rsFF(\'sans\')">Без засечек</button>'+
+      '</div>'+
+      '<span class="rtb-label">Интервал</span>'+
+      '<div class="rtb-group">'+
+        '<button class="rtb-btn" data-rs-lh="1.6" onclick="rsLH(1.6)">Сжатый</button>'+
+        '<button class="rtb-btn" data-rs-lh="2.05" onclick="rsLH(2.05)">Обычный</button>'+
+        '<button class="rtb-btn" data-rs-lh="2.5" onclick="rsLH(2.5)">Широкий</button>'+
+      '</div>'+
+      '<div class="rtb-group">'+
+        '<button class="rtb-btn" id="rtb-night" onclick="toggleReaderNight()">'+((_currentTheme==='dark'||_currentTheme==='night')?'☀ День':'🌙 Ночь')+'</button>'+
+        '<button class="rtb-btn" onclick="shareChapter('+bookId+',\''+ch.id+'\','+JSON.stringify(ch.title).replace(/"/g,'&quot;')+')">🔗 Поделиться</button>'+
+      '</div>'+
+    '</div>';
+
+  // Загружаем полный текст главы (доступно всем — anon RLS должна разрешать SELECT)
+  document.getElementById('chapter-content').innerHTML='<p style="color:var(--muted)">Загрузка...</p>';
+  const _rpc = await sb.rpc('get_chapter_text',{p_chapter_id:String(ch.id),p_code:getBookCode(bookId)});
+  const chErr=_rpc.error; const chFull=Array.isArray(_rpc.data)?_rpc.data[0]:_rpc.data;
+  if((chErr&&/no_access/.test(chErr.message||''))||(chFull&&chFull.text==='__NO_ACCESS__')){ try{const u=getUnlockedBooks();delete u[String(bookId)];localStorage.setItem('_unlockedBooks',JSON.stringify(u));}catch(_){} requireBookAccess(bookId,()=>openChapter(bookId,chapIdx)); return; }
+  if(chErr){
+    console.error('chapter text load error:', chErr);
+    // Если RLS блокирует — предлагаем войти, иначе показываем ошибку
+    if(chErr.code === 'PGRST301' || chErr.message?.includes('policy') || chErr.message?.includes('permission')){
+      document.getElementById('chapter-content').innerHTML=
+        '<div class="locked-notice" style="margin-top:0">'+
+          'Для чтения глав необходимо <a onclick="openAuthModal(\'login\')">войти</a> или '+
+          '<a onclick="openAuthModal(\'register\')">зарегистрироваться</a>.'+
+        '</div>';
+    } else if(/rate_limited/.test(chErr.message||'')){
+      document.getElementById('chapter-content').innerHTML='<div class="locked-notice" style="margin-top:0">Вы открыли слишком много глав за короткое время. Подождите несколько минут и попробуйте снова.</div>';
+    } else {
+      document.getElementById('chapter-content').innerHTML='<p style="color:var(--red)">Ошибка загрузки главы: '+esc(chErr.message)+'</p>';
+    }
+    showPageRaw('chapter');
+    return;
+  }
+  // Если текст не вернулся
+  if(!chFull){
+    // null без ошибки = RLS заблокировала, но не вернула ошибку (anon SELECT запрещён)
+    if(!currentUser){
+      document.getElementById('chapter-content').innerHTML=
+        '<div class="locked-notice" style="margin-top:0">'+
+          'Для чтения глав необходимо <a onclick="openAuthModal(\'login\')" style="color:var(--red);cursor:pointer;text-decoration:underline">войти</a> или '+
+          '<a onclick="openAuthModal(\'register\')" style="color:var(--red);cursor:pointer;text-decoration:underline">зарегистрироваться</a>.'+
+        '</div>';
+    } else {
+      document.getElementById('chapter-content').innerHTML='<p style="color:var(--muted)">Текст главы пока не добавлен.</p>';
+    }
+    applyRS();
+    showPageRaw('chapter');
+    return;
+  }
+  if(!chFull.text){
+    document.getElementById('chapter-content').innerHTML='<p style="color:var(--muted)">Текст главы пока не добавлен.</p>';
+    applyRS();
+    showPageRaw('chapter');
+    return;
+  }
+  markRead(bookId,chapIdx,ch.id);
+  const fullText = chFull.text;
+  const imgHtml = chFull.img ? '<img src="'+esc(chFull.img)+'" class="chapter-img" alt="">' : '';
+  const paras=(fullText||'').split('\n\n').map(p=>p.trim()).filter(Boolean);
+  const _paid=!!(b&&b.access_enabled);
+  const _wm=_paid?wmEncode(currentUser?String(currentUser.uid).replace(/-/g,''):'guest'):'';
+  const chapterHtml=paras.map((t,i)=>{
+    let h=esc(t).replace(/\n/g,'<br>');
+    if(_wm&&i%4===0){ const k=h.indexOf(' ',Math.min(40,h.length>>1)); h=k>0?h.slice(0,k)+_wm+h.slice(k):h+_wm; }
+    return '<p data-p="'+i+'">'+h+'</p>';
+  }).join('');
+  const _cc=document.getElementById('chapter-content');
+  const _protect=_paid&&!(currentUser&&currentUser.role==='admin');
+  _cc.classList.toggle('protected',_protect);
+  if(_protect&&currentUser){
+    const _e=String(currentUser.email).replace(/[<>&"]/g,'');
+    const _svg='<svg xmlns="http://www.w3.org/2000/svg" width="320" height="200"><text x="10" y="120" transform="rotate(-20 160 100)" font-family="sans-serif" font-size="13" fill="rgba(120,90,60,0.07)">'+_e+'</text></svg>';
+    _cc.style.backgroundImage='url("data:image/svg+xml;utf8,'+encodeURIComponent(_svg)+'")';
+  } else _cc.style.backgroundImage='';
+  document.getElementById('chapter-content').innerHTML=imgHtml+chapterHtml;
+  applyRS();
+  // ≈ время чтения (≈180 слов/мин)
+  const words=(fullText.match(/\S+/g)||[]).length;
+  const rt=document.getElementById('ch-readtime');
+  if(rt) rt.textContent=' · ≈ '+Math.max(1,Math.round(words/180))+' мин чтения';
+  _posChapter={bookId:bookId,chId:String(ch.id),total:paras.length};
+  setTimeout(()=>restoreReadPos(bookId,ch.id),60);
+
+  const nav=document.getElementById('chapter-nav');
+  const previewEnd=!isAdmin&&!isBookUnlocked(bookId)&&isFreePreviewChapter(bookId,chapIdx)&&firstLockedChapter(bookId)===chapIdx+1;
+  nav.innerHTML=
+    (chapIdx>0?'<button class="btn-plain" onclick="openChapter('+bookId+','+(chapIdx-1)+')">← Предыдущая</button>':'<span></span>')+
+    (previewEnd?'<div style="text-align:right"><p style="color:var(--muted);font-size:0.9rem;margin:0 0 8px">Вы прочитали бесплатный отрывок.</p>'+previewPurchaseButton(bookId,chapIdx+1,'Продолжить чтение →')+(b&&b.price?'<p style="color:var(--muted);font-size:0.85rem;margin:6px 0 0">Полный доступ: '+esc(Number(b.price).toLocaleString('ru-RU'))+' ₽</p>':'')+'</div>':
+    (chapIdx<chs.length-1?'<button class="btn-plain filled" onclick="openChapter('+bookId+','+(chapIdx+1)+')">Следующая →</button>':''));
+
+  const key=bookId+'_'+ch.id;
+  loadCommentsForChapter(key, bookId, ch.id);
+  renderReactions(String(ch.id));
+  const chPage=document.getElementById('page-chapter');
+  if(!chPage||!chPage.classList.contains('active')){
+    _navStack.push({type:'book',bookId});
+  }
+  try{history.pushState({page:'chapter',bookId,chapIdx},'',chapterUrl(bookId,ch.id));}catch(_){}
+  showPageRaw('chapter');
+}
+
+// ═══ НАВИГАЦИЯ ════════════════════════════════
+let _appReady=false;
+// ═══ ЗАКЛАДКА НА АБЗАЦЕ ═══
+let _posChapter=null, _posTimer=null, _posDbTimer=null, _posRestoring=false;
+function _posStore(){ try{ return JSON.parse(localStorage.getItem('_readPos')||'{}'); }catch(_){ return {}; } }
+function getReadPos(bookId,chId){
+  const local=_posStore()[bookId];
+  const acc=getRP()['pos_'+bookId];
+  const pick=[local,acc].filter(x=>x&&String(x.ch)===String(chId)).sort((a,b)=>(b.t||0)-(a.t||0))[0];
+  return pick?pick.p:0;
+}
+function currentParaIdx(){
+  const ps=document.querySelectorAll('#chapter-content p[data-p]');
+  const line=window.innerHeight*0.25;
+  let idx=0;
+  for(const p of ps){ if(p.getBoundingClientRect().top<=line) idx=+p.dataset.p; else break; }
+  return idx;
+}
+function saveReadPosThrottled(){
+  if(_posRestoring||!_posChapter) return;
+  const pg=document.getElementById('page-chapter'); if(!pg||!pg.classList.contains('active')) return;
+  clearTimeout(_posTimer);
+  _posTimer=setTimeout(()=>{
+    const {bookId,chId,total}=_posChapter;
+    let p=currentParaIdx();
+    if(total && p>=total-2) p=0; // дочитал до конца — место не храним
+    const entry={ch:chId,p:p,t:Date.now()};
+    const st=_posStore(); st[bookId]=entry;
+    try{ localStorage.setItem('_readPos',JSON.stringify(st)); }catch(_){}
+    if(currentUser){
+      const rp=getRP(); rp['pos_'+bookId]=entry; _cache['rp']=rp;
+      clearTimeout(_posDbTimer);
+      _posDbTimer=setTimeout(()=>{ sb.from('users').update({read_progress:getRP()}).eq('id',currentUser.uid).then(()=>{}); },8000);
+    }
+  },400);
+}
+function restoreReadPos(bookId,chId){
+  const p=getReadPos(bookId,chId);
+  if(!p) return;
+  const el=document.querySelector('#chapter-content p[data-p="'+p+'"]');
+  if(!el) return;
+  _posRestoring=true;
+  const y=el.getBoundingClientRect().top+window.scrollY-window.innerHeight*0.2;
+  window.scrollTo({top:y,behavior:'auto'});
+  el.style.transition='background 1.6s'; el.style.background='rgba(196,154,42,0.16)';
+  setTimeout(()=>{ el.style.background=''; _posRestoring=false; },1600);
+  showPosToast();
+}
+function showPosToast(){
+  let t=document.getElementById('pos-toast');
+  if(!t){
+    t=document.createElement('div'); t.id='pos-toast';
+    t.style.cssText='position:fixed;left:50%;bottom:24px;transform:translateX(-50%);z-index:1003;background:var(--modal-bg);color:var(--ink);border:1px solid var(--gold);padding:10px 14px;display:flex;gap:12px;align-items:center;font-size:0.9rem;box-shadow:0 10px 30px -12px rgba(0,0,0,0.4);border-radius:3px;max-width:92vw';
+    document.body.appendChild(t);
+  }
+  t.innerHTML='<span>📖 Продолжаем с места, где вы остановились</span><button class="btn-sm" onclick="window.scrollTo({top:0,behavior:\'smooth\'});this.parentNode.remove()">В начало</button>';
+  clearTimeout(t._h); t._h=setTimeout(()=>{ if(t.parentNode) t.remove(); },5000);
+}
+document.addEventListener('visibilitychange',()=>{ if(document.hidden && currentUser && _posDbTimer){ clearTimeout(_posDbTimer); _posDbTimer=null; sb.from('users').update({read_progress:getRP()}).eq('id',currentUser.uid).then(()=>{}); } });
+function updateReadProgress(){
+  const bar=document.getElementById('read-progress'); if(!bar) return;
+  const pg=document.getElementById('page-chapter');
+  if(!pg||!pg.classList.contains('active')){ bar.style.display='none'; return; }
+  const content=document.getElementById('chapter-content');
+  const start=content.offsetTop, end=start+content.offsetHeight-window.innerHeight;
+  const pct=end<=start?100:Math.min(100,Math.max(0,(window.scrollY-start)/(end-start)*100));
+  bar.style.display='block'; bar.style.width=pct+'%';
+}
+function showPageRaw(name){
+  if(name!=='profile') resetAdminMfaSetup();
+  if(name!=='chapter'){ const t=document.getElementById('typo-btn'); if(t)t.style.display='none'; }
+  setTimeout(updateReadProgress,0);
+  // Уходим со страницы главы — закрываем канал комментариев
+  if(name !== 'chapter' && _commentsChannel){
+    try{sb.removeChannel(_commentsChannel);}catch(_){}
+    _commentsChannel=null;
+    _commentsRealtimeBusy=false;
+  }
+  document.querySelectorAll('.page').forEach(p=>p.classList.remove('active'));
+  document.getElementById('page-'+name).classList.add('active');
+  window.scrollTo(0,0); closeBurger();
+}
+function showPage(name){
+  _navStack.length=0;
+  showPageRaw(name);
+  try{history.pushState({page:name,idx:0},'',baseUrl());}catch(_){}
+}
+function goBack(){
+  const prev=_navStack.pop();
+  if(!prev){ showPage('main'); return; }
+  if(prev.type==='saved'){
+    unsubForumPosts();
+    showPageRaw('main');
+    showSection('forum');
+    return;
+  }
+  if(prev.type==='main'){
+    showPageRaw('main');
+    try{history.replaceState({page:'main'},'',baseUrl());}catch(_){}
+  } else if(prev.type==='book'){
+    const bookId=prev.bookId||currentBookId;
+    const b=getData('books',[]).find(x=>String(x.id)===String(bookId)); if(!b)return showPageRaw('main');
+    renderBookHeader(b);
+    renderChaptersList(bookId);
+    showPageRaw('book');
+    try{history.replaceState({page:'book',bookId},'',bookUrl(bookId));}catch(_){}
+  } else {
+    showPageRaw('main');
+  }
+}
+function showSection(sec){
+  _navStack.length=0;
+  showPageRaw('main');
+  if(location.hash) try{history.replaceState({page:'main'},'',baseUrl());}catch(_){}
+  document.querySelectorAll('#nav-main-links a').forEach(a=>a.classList.remove('active'));
+  const el=document.getElementById('nav-'+sec); if(el)el.classList.add('active');
+  const target=document.getElementById('sec-'+sec);
+  if(target)setTimeout(()=>{try{target.scrollIntoView({behavior:'smooth'});}catch(_){target.scrollIntoView();}},50);
+  if(sec==='forum') renderForumThreads();
+}
+
+// ═══ NAV RENDER ═══════════════════════════════
+function renderNav(){
+  const area=document.getElementById('nav-auth-area');
+  const mob=document.getElementById('nav-auth-mobile');
+  const cur=THEMES.find(t=>t.id===_currentTheme)||THEMES[0];
+  const ddOptions=THEMES.map(t=>
+    '<button class="theme-option'+(t.id===_currentTheme?' active':'')+'" onclick="setTheme(\''+t.id+'\')">'+
+      '<span class="theme-dot" style="background:'+t.dot+'"></span>'+t.label+
+    '</button>').join('');
+  const tb='<div style="position:relative">'+
+    '<button class="theme-toggle" onclick="toggleTheme(\'theme-dropdown\')">'+cur.icon+'<span class="th-lbl"> Тема</span></button>'+
+    '<div class="theme-dropdown" id="theme-dropdown">'+ddOptions+'</div>'+
+  '</div>';
+  const tbm='<div style="position:relative">'+
+    '<button class="theme-toggle" onclick="toggleTheme(\'theme-dropdown-mob\')">'+cur.icon+'<span class="th-lbl"> Тема</span></button>'+
+    '<div class="theme-dropdown" id="theme-dropdown-mob">'+ddOptions+'</div>'+
+  '</div>';
+  let h='',hm='';
+  if(!currentUser){
+    h=tb+'<button class="btn-auth" onclick="openAuthModal(\'login\')">Войти</button>'+
+      '<button class="btn-auth primary" onclick="openAuthModal(\'register\')">Регистрация</button>';
+    hm=tbm+'<button class="btn-auth" onclick="openAuthModal(\'login\');closeBurger()">Войти</button>'+
+      '<button class="btn-auth primary" onclick="openAuthModal(\'register\');closeBurger()">Рег.</button>';
+  } else {
+    const av=safeImg(currentUser.avatar)?'<img src="'+safeImg(currentUser.avatar)+'">':esc((currentUser.nickname||currentUser.email||'?')[0].toUpperCase());
+    const adm=currentUser.role==='admin'?'<button class="btn-auth gold-btn" onclick="showPage(\'admin\');initAdminPage()">Админ</button>':'';
+    const bell='<button class="btn-auth" onclick="openNotifModal()" style="position:relative;font-size:1.1rem;padding:7px 12px;" title="Уведомления">🔔<span id="notif-badge" style="display:none;position:absolute;top:2px;right:2px;background:var(--red);color:#fff;font-size:0.6rem;border-radius:50%;width:14px;height:14px;line-height:14px;text-align:center"></span></button>';
+    const stats='<button class="btn-auth" onclick="openStatsModal()" style="font-size:1.1rem;padding:7px 12px;" title="Статистика">📊</button>';
+    const chip='<div class="user-chip" onclick="showPage(\'profile\');renderProfile();closeBurger()">'+
+      '<div class="user-avatar">'+av+'</div>'+
+      '<span class="user-chip-name">'+esc(currentUser.nickname||currentUser.email)+'</span></div>';
+    h=tb+adm+bell+stats+chip; hm=tbm+adm+bell+stats+chip;
+  }
+  area.innerHTML=h; if(mob)mob.innerHTML=hm;
+}
+
+// ═══ WORKS GRID ═══════════════════════════════
+function renderWorksGrid(){
+  const books=getData('books',[]);
+  const isAdmin=currentUser&&currentUser.role==='admin';
+  const grid=document.getElementById('works-grid'); if(!grid)return;
+  if(!books.length){
+    grid.innerHTML=Array(4).fill('<div class="work-card skel"><div class="skel-line" style="width:30%;height:14px"></div><div class="skel-line" style="width:45%"></div><div class="skel-line" style="width:85%;height:20px"></div><div class="skel-line" style="width:55%"></div></div>').join('');
+    return;
+  }
+  const cards=books.map(b=>{
+    const prog=bookProgress(b.id);
+    const hasNew=getChapters(b.id).some(isNew);
+    const coverStyle=b.cover?'background:url(\''+esc(b.cover)+'\') center/cover no-repeat;':'';
+    return '<div class="work-card" onclick="openBookModal('+b.id+')" style="'+coverStyle+(b.cover?'position:relative':'')+'">'+(b.cover?'<div style="position:absolute;inset:0;background:var(--parchment);opacity:0.88"></div><div style="position:relative">':'')+
+      (isAdmin?'<button class="card-edit-btn" onclick="event.stopPropagation();adminEditBookForm('+b.id+')">✎</button>':'')+
+      '<div class="work-badge">'+esc(b.badge)+(hasNew?'<span class="badge-new">Новая</span>':'')+'</div>'+
+      '<div class="work-genre">'+esc(b.genre||'')+'</div>'+
+      '<div class="work-title">'+esc(b.title)+'</div>'+
+      '<div class="work-author">'+esc(b.author)+'</div>'+translatorCredit(b,true)+
+      '<p class="work-desc">'+esc(b.meta||'')+'</p>'+
+      (prog.total&&currentUser?'<div class="prog-bar" style="margin-top:10px"><div class="prog-fill" style="width:'+prog.pct+'%"></div></div><div class="prog-label">'+prog.done+'/'+prog.total+' гл.</div>':'')+
+      (b.cover?'</div>':'')+'</div>';
+  });
+  cards.push('<div class="work-card" style="display:flex;align-items:center;justify-content:center;border-style:dashed;opacity:0.5;cursor:default">'+
+    '<div style="text-align:center"><div style="font-size:2rem;color:var(--gold);margin-bottom:8px">＋</div>'+
+    '<div style="font-size:0.85rem;color:var(--muted)">Скоро новый перевод</div></div></div>');
+  grid.innerHTML=cards.join('');
+}
+
+// ═══ BLOG ══════════════════════════════════════
+function renderBlogPosts(){
+  const posts=getData('blog_posts',[]);
+  const list=document.getElementById('blog-posts-list');
+  if(!list)return;
+  if(!posts.length){
+    list.innerHTML='<p style="color:var(--muted)">Записей пока нет.</p>';
+    return;
+  }
+  const isAdmin=currentUser&&currentUser.role==='admin';
+  list.innerHTML=posts.map(p=>
+    '<div class="blog-post">'+
+    '<div class="blog-date"><div class="day">'+esc(p.day||'')+'</div><div class="month">'+esc(p.month||'')+'</div></div>'+
+    '<div><div class="blog-title">'+esc(p.title)+'</div><p class="blog-excerpt">'+esc(p.text)+'</p></div>'+
+    (isAdmin?'<div class="blog-post-actions"><button class="btn-sm" onclick="adminEditBlogForm(\''+jsq(p.id)+'\')">✎</button><button class="btn-sm danger" onclick="adminDeleteBlog(\''+jsq(p.id)+'\')">✕</button></div>':'')+
+    '</div>').join('');
+}
+
+// ═══ КОММЕНТАРИИ ══════════════════════════════
+let _replyTo=null;
+let _commentsChannel=null;
+
+function renderComments(bookId,chapId){
+  const key=bookId+'_'+chapId;
+  const isAdmin=currentUser&&currentUser.role==='admin';
+  const wrap=document.getElementById('chapter-comments');
+  const coms=getData('comments',{})[key]||[];
+  let html='<div class="section-tag" style="margin-bottom:16px">Комментарии</div>';
+  html+=coms.length?coms.map(c=>{
+    const isComAdmin=(c.is_admin===true);
+    const comAvatar = c.avatar || (_cache['users']&&c.uid&&_cache['users'][c.uid]&&_cache['users'][c.uid].avatar)||null;
+    const replyHtml=c.reply_to_nickname?
+      '<div class="comment-reply-quote"><div class="rq-author">↩ '+esc(c.reply_to_nickname)+'</div><div>'+esc((c.reply_to_text||'').slice(0,80))+((c.reply_to_text||'').length>80?'…':'')+'</div></div>':'';
+    const canDel=isAdmin||(currentUser&&currentUser.uid===c.uid);
+    const replyBtn=currentUser?'<button class="comment-reply-btn" onclick="startReply(\''+jsq(key)+'\',\''+jsq(c.id)+'\',\''+jsq(encodeURIComponent(c.nickname||''))+'\',\''+jsq(encodeURIComponent((c.text||'').slice(0,80)))+'\',\''+jsq(c.uid||'')+'\')">↩ Ответить</button>':'';
+    return '<div class="comment" id="com-'+esc(c.id)+'">'+
+      '<div class="comment-avatar">'+(comAvatar?'<img src="'+safeImg(comAvatar)+'">':esc((c.nickname||'?')[0]))+'</div>'+
+      '<div class="comment-body"><div class="comment-meta">'+
+        '<span class="comment-author'+(isComAdmin?' comment-author-admin':'')+'">' +esc(c.nickname||'Аноним')+'</span>'+
+        (isComAdmin?'<span class="comment-admin-badge">Админ</span>':'')+
+        '<span class="comment-time">'+esc(c.date)+'</span>'+
+        (canDel?'<button class="comment-del" onclick="deleteComment(\''+jsq(key)+'\',\''+jsq(c.id)+'\')">✕</button>':'')+
+      '</div>'+replyHtml+'<div class="comment-text">'+esc(c.text)+'</div>'+replyBtn+'</div></div>';
+  }).join(''):'<p style="color:var(--muted);margin-bottom:20px">Комментариев пока нет.</p>';
+  if(currentUser){
+    html+='<div style="margin-top:20px" id="comment-form-wrap">'+
+      '<div id="reply-indicator" style="display:none" class="reply-form">'+
+        '<span style="font-size:0.85rem;color:var(--muted)">Ответ: <strong id="reply-to-name"></strong></span>'+
+        '<button class="reply-cancel" onclick="cancelReply()">✕ Отмена</button>'+
+      '</div>'+
+      '<div class="form-group"><label>Комментарий</label><textarea id="comment-input" style="min-height:80px" placeholder="Напишите что-нибудь..."></textarea></div>'+
+      '<button class="btn-plain filled" onclick="postComment(\''+jsq(key)+'\')">Отправить</button></div>';
+  } else {
+    html+='<div class="locked-notice">Чтобы комментировать, <a onclick="openAuthModal(\'login\')">войдите</a> или <a onclick="openAuthModal(\'register\')">зарегистрируйтесь</a>.</div>';
+  }
+  wrap.innerHTML=html;
+}
+
+let _commentsLoadId = 0;
+let _commentsRealtimeBusy = false;
+async function loadCommentsForChapter(key, bookId, chapId){
+  // Отписываемся от предыдущего канала
+  if(_commentsChannel){
+    try{sb.removeChannel(_commentsChannel);}catch(_){}
+    _commentsChannel=null;
+  }
+  _commentsRealtimeBusy = false;
+  if(!_cache['comments']) _cache['comments']={};
+  // Защита от гонки: если функция вызвана повторно до завершения запроса
+  const myLoadId = ++_commentsLoadId;
+  const {data} = await sb.from('comments').select('*').eq('chapter_key',key).order('created_at');
+  if(myLoadId !== _commentsLoadId) return; // устаревший вызов — выходим
+  _cache['comments'][key] = data||[];
+  renderComments(bookId, chapId);
+  // Realtime — уникальное имя канала с timestamp чтобы избежать AbortError
+  try{
+    _commentsChannel = sb.channel('comments-'+key+'-'+Date.now())
+      .on('postgres_changes',{event:'*',schema:'public',table:'comments',filter:'chapter_key=eq.'+key},
+        async ()=>{
+          if(_commentsRealtimeBusy) return;
+          _commentsRealtimeBusy = true;
+          try{
+            const {data:fresh}=await sb.from('comments').select('*').eq('chapter_key',key).order('created_at');
+            _cache['comments'][key]=fresh||[];
+            renderComments(bookId,chapId);
+          }finally{
+            setTimeout(()=>{ _commentsRealtimeBusy=false; }, 800);
+          }
+        }
+      ).subscribe();
+  }catch(e){ console.warn('comments channel error:', e); }
+}
+function startReply(key,comId,encNick,encText,uid){
+  _replyTo={id:comId,uid:uid||null,nickname:decodeURIComponent(encNick),text:decodeURIComponent(encText)};
+  const ind=document.getElementById('reply-indicator');
+  const nm=document.getElementById('reply-to-name');
+  if(ind){ind.style.display='';}
+  if(nm) nm.textContent=_replyTo.nickname;
+  var _ci=document.getElementById('comment-input'); if(_ci) _ci.focus();
+  var _cfw=document.getElementById('comment-form-wrap'); if(_cfw) try{_cfw.scrollIntoView({behavior:'smooth'});}catch(_){}
+}
+function cancelReply(){
+  _replyTo=null;
+  const ind=document.getElementById('reply-indicator');
+  if(ind) ind.style.display='none';
+}
+async function postComment(key){
+  const inp=document.getElementById('comment-input');
+  const text=(inp?inp.value:'').trim();
+  if(!text||!currentUser){console.warn('postComment: no text or no user');return;}
+  const btn=document.querySelector('#comment-form-wrap .btn-plain.filled');
+  if(btn) btn.disabled=true;
+  const savedText=inp?inp.value:'';
+  if(inp)inp.value='';
+  const savedReply=_replyTo;
+  cancelReply();
+  const [bid,chid]=key.split('_');
+  try{
+    const newComment={
+      id: crypto.randomUUID ? crypto.randomUUID() : 'c'+Date.now()+'-'+Math.random().toString(36).slice(2,10),
+      chapter_key:key,
+      book_id:bid,
+      chapter_id:chid,
+      uid:currentUser.uid,
+      nickname:currentUser.nickname||currentUser.email,
+      avatar:currentUser.avatar||null,
+      is_admin:currentUser.role==='admin',
+      reply_to_nickname:savedReply?savedReply.nickname:null,
+      reply_to_text:savedReply?savedReply.text:null,
+      reply_to_uid:(savedReply&&savedReply.uid&&savedReply.uid!==currentUser.uid)?savedReply.uid:null,
+      text,
+      date:new Date().toLocaleDateString('ru-RU',{day:'2-digit',month:'long',year:'numeric'})
+    };
+    console.log('postComment: inserting', JSON.stringify(newComment));
+    const {data:inserted, error:insErr}=await sb.from('comments').insert(newComment).select();
+    if(insErr){
+      console.error('postComment INSERT error:', insErr.message, insErr.code, insErr.details, insErr.hint);
+      _alert('Ошибка отправки комментария: '+insErr.message);
+      if(inp)inp.value=savedText;
+      _replyTo=savedReply;
+      return;
+    }
+    console.log('postComment: inserted OK', JSON.stringify(inserted));
+    if(!_cache['comments'])_cache['comments']={};
+    const {data:fresh, error:selErr}=await sb.from('comments').select('*').eq('chapter_key',key).order('created_at');
+    if(selErr) console.error('postComment SELECT error:', selErr.message);
+    _cache['comments'][key]=fresh||[];
+    renderComments(bid, chid);
+  }catch(e){
+    console.error('postComment exception:', e);
+    _alert('Ошибка: '+e.message);
+    if(inp)inp.value=savedText;
+  }finally{
+    if(btn) btn.disabled=false;
+  }
+}
+async function deleteComment(key,cid){
+  const [bid,chid]=key.split('_');
+  const {error}=await sb.from('comments').delete().eq('id',cid);
+  if(error){console.error('deleteComment error:',error.message);return;}
+  if(!_cache['comments'])_cache['comments']={};
+  const {data:fresh}=await sb.from('comments').select('*').eq('chapter_key',key).order('created_at');
+  _cache['comments'][key]=fresh||[];
+  renderComments(bid, chid);
+}
+
+// ═══ СОХРАНЁННОЕ ══════════════════════════════
+function isSavedBook(id){ return currentUser&&getData('saved_'+currentUser.uid,[]).some(x=>x.id===id); }
+async function toggleSave(id){
+  if(!currentUser){openAuthModal('login');return;}
+  const key='saved_'+currentUser.uid;
+  let saved=getData(key,[]);
+  if(saved.some(x=>x.id===id)) saved=saved.filter(x=>x.id!==id);
+  else{ const b=getData('books',[]).find(x=>x.id===id); if(b)saved.push({id:b.id,title:b.title,author:b.author,badge:b.badge}); }
+  _cache[key]=saved;
+  await sb.from('users').update({saved:saved}).eq('id', currentUser.uid);
+  renderSaved();
+}
+function renderSaved(){
+  const cont=document.getElementById('saved-content');
+  if(!currentUser){
+    cont.innerHTML='<div class="locked-notice"><a onclick="openAuthModal(\'login\')" style="color:var(--red);cursor:pointer;text-decoration:underline">Войдите</a> или <a onclick="openAuthModal(\'register\')" style="color:var(--red);cursor:pointer;text-decoration:underline">зарегистрируйтесь</a>, чтобы сохранять произведения.</div>';
+    return;
+  }
+  const saved=getData('saved_'+currentUser.uid,[]);
+  if(!saved.length){cont.innerHTML='<p style="color:var(--muted)">Вы ещё ничего не сохранили.</p>';return;}
+  cont.innerHTML='<div class="saved-grid">'+saved.map(b=>{
+    const prog=bookProgress(b.id);
+    return '<div class="saved-card">'+
+      '<button class="saved-remove" onclick="toggleSave('+b.id+')" title="Убрать">✕</button>'+
+      '<div class="work-badge" style="margin-bottom:8px">'+esc(b.badge||'')+'</div>'+
+      '<div class="work-title" style="margin-bottom:4px">'+esc(b.title)+'</div>'+
+      '<div class="work-author" style="margin-bottom:6px">'+esc(b.author||'')+'</div>'+translatorCredit(b,true)+
+      (prog.total?'<div class="prog-bar" style="margin-bottom:4px"><div class="prog-fill" style="width:'+prog.pct+'%"></div></div><div class="prog-label" style="margin-bottom:8px">'+prog.done+'/'+prog.total+' гл.</div>':'')+
+      '<button class="btn-plain" onclick="_navStack.length=0;openBookDetail('+b.id+')">Читать →</button></div>';
+  }).join('')+'</div>';
+}
+
+// ═══ TEXT EDIT MODAL ══════════════════════════
+function openEditText(section){
+  if(!currentUser||currentUser.role!=='admin')return;
+  let html='';
+  if(section==='home') html=
+    '<div class="section-tag">Редактировать главную</div>'+
+    '<div class="form-group"><label>Цитата</label><input type="text" id="te-q" value="'+esc(getData('home_quote',''))+'"></div>'+
+    '<div class="form-group"><label>Текст</label><textarea id="te-d" style="min-height:100px">'+esc(getData('home_desc',''))+'</textarea></div>'+
+    '<button class="btn-plain filled" onclick="saveEditText(\'home\')">Сохранить</button><div id="te-msg" style="margin-top:12px"></div>';
+  else html=
+    '<div class="section-tag">Редактировать «О проекте»</div>'+
+    '<div class="form-group"><label>Абзац 1</label><textarea id="te-p1" style="min-height:100px">'+esc(getData('about_p1',''))+'</textarea></div>'+
+    '<div class="form-group"><label>Абзац 2</label><textarea id="te-p2" style="min-height:100px">'+esc(getData('about_p2',''))+'</textarea></div>'+
+    '<div class="form-group"><label>Жанры (через запятую)</label><input type="text" id="te-g" maxlength="300" value="'+esc(getData('about_genres',DEFAULT_GENRES))+'" placeholder="Романтика, Уся, Дорама"></div>'+
+    '<button class="btn-plain filled" onclick="saveEditText(\'about\')">Сохранить</button><div id="te-msg" style="margin-top:12px"></div>';
+  document.getElementById('text-edit-content').innerHTML=html;
+  document.getElementById('text-edit-modal').classList.add('active');
+}
+async function saveEditText(s){
+  const updates={};
+  if(s==='home'){
+    updates.home_quote=document.getElementById('te-q').value;
+    updates.home_desc=document.getElementById('te-d').value;
+    _cache['home_quote']=updates.home_quote;
+    _cache['home_desc']=updates.home_desc;
+  } else {
+    updates.about_p1=document.getElementById('te-p1').value;
+    updates.about_p2=document.getElementById('te-p2').value;
+    updates.about_genres=document.getElementById('te-g').value.trim();
+    _cache['about_p1']=updates.about_p1;
+    _cache['about_p2']=updates.about_p2;
+    _cache['about_genres']=updates.about_genres;
+  }
+  const {error} = await sb.from('site_texts').upsert({id:1,...updates},{onConflict:'id'});
+  const msgEl = document.getElementById('te-msg');
+  if(error){
+    console.error('saveEditText error:', error);
+    const missing=/about_genres/i.test(String(error.message||'')+String(error.details||''));
+    if(msgEl) showMsg(msgEl, missing?'Для жанров нужно один раз добавить колонку в базе (SQL из инструкции).':'Ошибка сохранения: '+error.message,'error');
+    return;
+  }
+  try{ const sc=JSON.parse(localStorage.getItem('_siteCache')||'{}'); Object.keys(updates).forEach(k=>sc[k]=updates[k]); localStorage.setItem('_siteCache',JSON.stringify(sc)); }catch(_){}
+  applyTexts();
+  if(msgEl) showMsg(msgEl,'Сохранено!','success');
+}
+function closeTextEditModal(){ document.getElementById('text-edit-modal').classList.remove('active'); }
+function openAddBlogPost(){ showPage('admin'); initAdminPage(); switchAdminTab('blog'); }
+
+// ═══ ADMIN ════════════════════════════════════
+function showAdminBars(on){
+  ['home-admin-bar','blog-admin-bar','about-admin-bar'].forEach(id=>{const e=document.getElementById(id);if(e)e.style.display=on?'':'none';});
+}
+let _testingConnection=false;
+let _testingConnectionTimer=null;
+function _resetTestConnection(testBtn){
+  _testingConnection=false;
+  if(_testingConnectionTimer){clearTimeout(_testingConnectionTimer);_testingConnectionTimer=null;}
+  if(testBtn){testBtn.disabled=false; testBtn.textContent='🔌 Проверить подключение';}
+}
+async function testSupabaseConnection(){
+  const msg=document.getElementById('admin-chapters-msg');
+  if(!msg){_alert('Откройте вкладку "Главы" и попробуйте снова.');return;}
+  if(_testingConnection){
+    // Принудительный сброс — если завис прошлый раз
+    const testBtnNow=document.getElementById('btn-test-connection');
+    _resetTestConnection(testBtnNow);
+    msg.innerHTML='<div style="font-size:0.88rem;line-height:1.9;padding:10px 14px;border:1px solid var(--divider);background:var(--form-bg)">⚠️ Предыдущая проверка была сброшена. Нажмите ещё раз.</div>';
+    return;
+  }
+  _testingConnection=true;
+  const testBtn=document.getElementById('btn-test-connection');
+  if(testBtn){testBtn.disabled=true; testBtn.textContent='⏳ Проверка...';}
+  msg.innerHTML='';
+  const lines=[];
+  function addLine(html){lines.push(html);msg.innerHTML='<div style="font-size:0.88rem;line-height:1.9;padding:10px 14px;border:1px solid var(--divider);background:var(--form-bg)">'+lines.join('<br>')+'</div>';}
+  // Аварийный сброс через 15 секунд если что-то зависнет навсегда
+  _testingConnectionTimer=setTimeout(()=>{
+    addLine('❌ <b>Таймаут 15 сек!</b> Сеть не отвечает или запрос завис. Проверь интернет.');
+    _resetTestConnection(testBtn);
+  },15000);
+
+  function withTimeout(promise, ms, label){
+    return Promise.race([
+      promise,
+      new Promise((_,reject)=>setTimeout(()=>reject(new Error('Таймаут '+ms+'мс: '+label)),ms))
+    ]);
+  }
+
+  addLine('🔍 Начинаем диагностику...');
+  addLine('ℹ️ currentUser в памяти: <b>'+(currentUser?esc(currentUser.email)+' ('+currentUser.role+')':'не установлен')+'</b>');
+  try{
+    addLine('🔍 Шаг 1: Проверка сессии (макс. 8 сек)...');
+    let session;
+    try{
+      // ensureSession уже имеет внутренний таймаут 7 сек
+      session = await ensureSession();
+    }catch(e){
+      addLine('❌ <b>Шаг 1 ПРОВАЛИЛСЯ:</b> '+esc(e.message||String(e)));
+      addLine('💡 Попробуй: выйти и войти заново, или обнови страницу.');
+      return;
+    }
+    if(!session){
+      if(!currentUser){
+        addLine('❌ <b>Шаг 1:</b> Ты не авторизован! Войди в аккаунт сначала.');
+      } else {
+        addLine('❌ <b>Шаг 1:</b> Сессия Supabase недоступна. Выйди и войди заново.');
+        addLine('💡 Возможно: истёк токен, Supabase временно недоступен, или проблема с сетью.');
+      }
+      return;
+    }
+    addLine('✓ Шаг 1 OK: Сессия активна (токен найден в storage)');
+    addLine('✓ uid: <code>'+esc((currentUser&&currentUser.uid||'').slice(0,8))+'...</code>');
+
+    addLine('🔍 Шаг 2: SELECT chapters...');
+    const t1=Date.now();
+    const {data:selData,error:cErr}=await sbSelect('chapters','select=id&limit=1');
+    if(cErr){addLine('❌ <b>Шаг 2:</b> SELECT ошибка: <b>'+esc(cErr.message)+'</b> [code:'+esc(String(cErr.code||'none'))+']');}
+    else{addLine('✓ Шаг 2 OK: SELECT работает ('+(Date.now()-t1)+'мс)');}
+
+    addLine('🔍 Шаг 3: Проверка INSERT прав...');
+    const t2=Date.now();
+    const {data:insData,error:iErr}=await sbInsert('chapters',{book_id:999999,title:'__DIAG__',text:'__DIAG__',order:-1,date:'diag'});
+    const ins=Array.isArray(insData)?insData[0]:insData;
+    const ms2=Date.now()-t2;
+    if(iErr){
+      addLine('❌ <b>Шаг 3:</b> INSERT ошибка: <b>'+esc(iErr.message)+'</b> [code:'+esc(String(iErr.code||'none'))+'] ('+ms2+'мс)');
+      if((iErr.code||'').includes('42501')||esc(iErr.message).includes('row-level')||esc(iErr.message).includes('policy')){
+        addLine('⚠️ <b>RLS блокирует INSERT!</b> Supabase → Table Editor → chapters → RLS → добавь:<br><code style="font-size:0.78rem">CREATE POLICY "insert_auth" ON chapters FOR INSERT WITH CHECK (auth.uid() IS NOT NULL);</code>');
+      } else if((iErr.code||'').includes('23503')||(iErr.code||'').includes('23502')){
+        addLine('✓ <b>Шаг 3 фактически OK</b> (FK/NOT NULL ошибка — INSERT доходит до БД, RLS не блокирует).');
+        addLine('✅ <b>Всё в порядке! Можно публиковать главы.</b>');
+      } else {
+        addLine('⚠️ Неизвестная ошибка INSERT. Открой F12 → Console для деталей.');
+      }
+    } else {
+      addLine('✓ Шаг 3 OK: INSERT ('+ ms2+'мс). Удаляем тест...');
+      try{
+        if(ins&&ins.id) await sbDelete('chapters','id',ins.id);
+        addLine('✓ Тестовая запись удалена.');
+      }catch(e){
+        addLine('⚠️ Удалить тест не удалось. Удали вручную (book_id=999999).');
+      }
+      addLine('✅ <b>Всё в порядке! Можно публиковать главы.</b>');
+    }
+  }catch(e){
+    addLine('❌ Неожиданное исключение: <b>'+esc(e.message||String(e))+'</b>');
+  }finally{
+    _resetTestConnection(testBtn);
+  }
+}
+async function initAdminPage(){
+  if(!currentUser||currentUser.role!=='admin'){showPage('main');return;}
+  const {data:allowed,error}=await sb.rpc('is_admin');
+  if(error||allowed!==true){showPage('profile');renderProfile();_alert('Подтвердите двухфакторный вход для доступа к админке.');return;}
+  populateAdminBookSelect(); renderAdminChapters(); renderAdminBooks();
+  renderAdminBlogList(); renderAdminComments(); renderAdminUsers(); loadAdminTexts(); renderAdminTypos();
+}
+function switchAdminTab(tab){
+  ['chapters','books','blog','texts','comments','users','typos','leak'].forEach((t,i)=>{
+    document.querySelectorAll('.admin-tab')[i].classList.toggle('active',t===tab);
+  });
+  document.querySelectorAll('.admin-pane').forEach(p=>p.classList.remove('active'));
+  const pane=document.getElementById('admin-pane-'+tab); if(pane)pane.classList.add('active');
+  if(tab==='users')renderAdminUsers();
+  if(tab==='typos')renderAdminTypos();
+}
+
+// — Главы
+function populateAdminBookSelect(forceBookId){
+  const sel=document.getElementById('admin-chapter-book');
+  const prev=forceBookId!=null?String(forceBookId):sel.value;
+  sel.innerHTML=getData('books',[]).map(b=>'<option value="'+b.id+'">'+esc(b.title)+'</option>').join('');
+  if(prev&&[...sel.options].some(o=>o.value===prev)) sel.value=prev;
+  renderAdminChapters();
+}
+let _savingChapter=false;
+async function adminSaveChapter(){
+  if(_savingChapter){return;}
+  const bookId=parseInt(document.getElementById('admin-chapter-book').value);
+  if(!bookId||isNaN(bookId)){_alert('⚠ Сначала выберите произведение!');return;}
+  const title=document.getElementById('admin-chapter-title').value.trim();
+  const text=document.getElementById('admin-chapter-text').value.trim();
+  const img=document.getElementById('admin-chapter-img').value.trim();
+  const pubVal=document.getElementById('admin-chapter-publish').value;
+  const publish_at=pubVal?new Date(pubVal).toISOString():null;
+  const msg=document.getElementById('admin-chapters-msg');
+  if(!title||!text){showMsg(msg,'Заполните название и текст.','error');return;}
+
+  _savingChapter=true;
+  const saveBtn=document.getElementById('btn-save-chapter');
+  if(saveBtn){saveBtn.disabled=true;saveBtn.textContent='Сохранение...';}
+  msg.innerHTML='<div class="msg success">⏳ Отправка в базу данных...</div>';
+
+  try{
+    // Гарантируем свежую сессию перед любым запросом
+    const session = await ensureSession();
+    if(!session){
+      msg.innerHTML='<div class="msg error">❌ Сессия истекла или отсутствует. Выйди и войди заново.</div>';
+      return;
+    }
+
+    if(editingChapterId){
+      const {error}=await sbUpdate('chapters',{title,text,img:img||null,publish_at},'id',editingChapterId);
+      if(!error){
+        const chs=getData('chapters',[]);
+        const i=chs.findIndex(c=>String(c.id)===String(editingChapterId));
+        if(i!==-1){chs[i]={...chs[i],title,img:img||null,publish_at};_cache['chapters']=chs;}
+        msg.innerHTML='<div class="msg success">✓ Глава обновлена!</div>';
+        adminCancelEdit(); renderAdminChapters();
+        if(currentBookId===bookId) renderChaptersList(bookId);
+        setTimeout(()=>{if(msg&&msg.innerHTML.includes('обновлена'))msg.innerHTML='';},4000);
+      } else {
+        msg.innerHTML='<div class="msg error">❌ Ошибка UPDATE: '+esc(error.message)+' [code:'+esc(String(error.code||'none'))+']</div>';
+      }
+    } else {
+      const moGen=['января','февраля','марта','апреля','мая','июня','июля','августа','сентября','октября','ноября','декабря'];
+      const now=publish_at?new Date(publish_at):new Date();
+      const dateStr=now.getDate()+' '+moGen[now.getMonth()]+' '+now.getFullYear();
+
+      // Пробуем вставить. При конфликте — перечитываем maxOrder и пробуем снова.
+      let inserted=null, error=null;
+      for(let attempt=0;attempt<10;attempt++){
+        const {data:ords}=await sbSelect('chapters','select=order&book_id=eq.'+bookId);
+        const maxOrder=(ords||[]).reduce((mx,c)=>Math.max(mx,c.order||0),0);
+        const tryOrder=maxOrder+1;
+        const chapterId='ch'+bookId+'-'+Date.now()+'-'+Math.random().toString(36).slice(2,7);
+        const newChap={id:chapterId,book_id:bookId,title,text,img:img||null,order:tryOrder,date:dateStr,publish_at};
+        const res=await sbInsert('chapters',newChap);
+        // sbInsert возвращает массив — берём первый элемент
+        const rowData=Array.isArray(res.data)?res.data[0]:res.data;
+        error=res.error;
+        if(error&&(error.code==='23505'||String(error.code)==='409'||(error.message&&(error.message.includes('unique')||error.message.includes('duplicate'))))){
+          console.warn('attempt '+attempt+': order '+tryOrder+' занят, перечитываем...');
+          continue;
+        }
+        inserted=rowData;
+        break;
+      }
+
+      if(!error && inserted){
+        const chs=getData('chapters',[]);
+        const deduped=chs.filter(c=>String(c.id)!==String(inserted.id));
+        deduped.push(inserted); _cache['chapters']=deduped;
+        try{const sc=JSON.parse(localStorage.getItem('_siteCache')||'{}');sc.chapters=deduped;localStorage.setItem('_siteCache',JSON.stringify(sc));}catch(_){}
+        msg.innerHTML='<div class="msg success">'+(publish_at&&new Date(publish_at)>new Date()?'⏰ Глава запланирована на '+esc(fmtDateTime(publish_at)):'✓ Глава опубликована!')+'</div>';
+        adminCancelEdit(); renderAdminChapters();
+        if(currentBookId===bookId) renderChaptersList(bookId);
+        setTimeout(()=>{if(msg&&msg.innerHTML.includes('опубликована'))msg.innerHTML='';},4000);
+      } else {
+        const errCode=error?esc(String(error.code||'none')):'—';
+        const errMsg=error?esc(error.message):'сервер не вернул данные';
+        let hint='';
+        if(error&&((error.code||'').includes('42501')||errMsg.includes('row-level')||errMsg.includes('policy'))){
+          hint='<br>⚠️ RLS блокирует! Добавь политику INSERT в Supabase.';
+        }
+        msg.innerHTML='<div class="msg error">❌ Ошибка INSERT: '+errMsg+' [code:'+errCode+']'+hint+'</div>';
+      }
+    }
+  }catch(e){
+    console.error('adminSaveChapter exception:', e);
+    msg.innerHTML='<div class="msg error">❌ Исключение: '+esc(e.message||String(e))+'</div>';
+  }finally{
+    _savingChapter=false;
+    if(saveBtn){saveBtn.disabled=false;saveBtn.textContent='Сохранить главу';}
+  }
+}
+async function adminEditChapterFromReader(bookId,chapIdx){
+  const chapters=getChapters(bookId);
+  const ch=chapters[chapIdx]; if(!ch)return;
+  showPage('admin');
+  populateAdminBookSelect(bookId);
+  renderAdminBooks(); renderAdminBlogList(); renderAdminComments(); renderAdminUsers(); loadAdminTexts();
+  switchAdminTab('chapters');
+  document.getElementById('admin-chapter-title').value=ch.title;
+  document.getElementById('admin-chapter-img').value=ch.img||'';
+  document.getElementById('admin-chapter-publish').value=toLocalInput(ch.publish_at);
+  editingChapterId=ch.id;
+  document.getElementById('btn-cancel-edit').style.display='';
+  document.getElementById('editing-label').textContent='Редактирование: «'+ch.title+'»';
+  // Загружаем текст отдельно — в кэше его нет
+  const textEl=document.getElementById('admin-chapter-text');
+  textEl.value='Загрузка текста...';
+  const _r1=await sb.rpc('get_chapter_text',{p_chapter_id:String(ch.id)});
+  const data=Array.isArray(_r1.data)?_r1.data[0]:_r1.data, error=_r1.error;
+  textEl.value=data?data.text||'':'';
+  if(error) textEl.value='';
+}
+async function adminEditChapter(bookId,chapId){
+  const ch=getChapters(bookId).find(c=>c.id===chapId); if(!ch)return;
+  const sel=document.getElementById('admin-chapter-book');
+  sel.value=String(bookId);
+  renderAdminChapters();
+  document.getElementById('admin-chapter-title').value=ch.title;
+  document.getElementById('admin-chapter-img').value=ch.img||'';
+  document.getElementById('admin-chapter-publish').value=toLocalInput(ch.publish_at);
+  editingChapterId=chapId;
+  document.getElementById('btn-cancel-edit').style.display='';
+  document.getElementById('editing-label').textContent='Редактирование: «'+ch.title+'»';
+  // Загружаем текст отдельно — в кэше его нет
+  const textEl=document.getElementById('admin-chapter-text');
+  textEl.value='Загрузка текста...';
+  const _r2=await sb.rpc('get_chapter_text',{p_chapter_id:String(chapId)});
+  const data=Array.isArray(_r2.data)?_r2.data[0]:_r2.data, error=_r2.error;
+  textEl.value=data?data.text||'':'';
+  if(error) textEl.value='';
+  window.scrollTo(0,0);
+}
+function adminCancelEdit(){
+  editingChapterId=null;
+  ['admin-chapter-title','admin-chapter-text','admin-chapter-img','admin-chapter-publish'].forEach(id=>document.getElementById(id).value='');
+  document.getElementById('btn-cancel-edit').style.display='none';
+  document.getElementById('editing-label').textContent='';
+}
+
+// DOCX IMPORT (not loaded for ordinary readers)
+let _docxLibraryPromise=null;
+function loadDocxLibrary(){
+  if(window.mammoth)return Promise.resolve(window.mammoth);
+  if(!_docxLibraryPromise)_docxLibraryPromise=window.loadSiteDependency('https://cdn.jsdelivr.net/npm/mammoth@1.6.0/mammoth.browser.min.js',()=>window.mammoth,12000).catch(e=>{_docxLibraryPromise=null;throw e;});
+  return _docxLibraryPromise;
+}
+let _docxParsed=[];
+function previewDocxImport(e){
+  const file=e.target.files[0]; if(!file)return;
+  document.getElementById('docx-filename').textContent=file.name;
+  const reader=new FileReader();
+  reader.onload=ev=>{
+    loadDocxLibrary().then(lib=>lib.convertToHtml({arrayBuffer:ev.target.result})).then(result=>{
+      const htmlDoc=result.value;
+      // Template contents are inert; only plain text is extracted.
+      const tmp=document.createElement('template');
+      tmp.innerHTML=htmlDoc;
+      const nodes=[...tmp.content.childNodes];
+      _docxParsed=[];
+      let current=null;
+      nodes.forEach(node=>{
+        const tag=(node.tagName||'').toLowerCase();
+        if(tag==='h1'||tag==='h2'||tag==='h3'){
+          if(current&&current.text.trim())_docxParsed.push(current);
+          current={title:node.textContent.trim(),text:''};
+        } else if(current){
+          const clone=node.cloneNode(true);
+          clone.querySelectorAll&&clone.querySelectorAll('br').forEach(br=>br.replaceWith('\n'));
+          const t=clone.textContent.trim();
+          if(t) current.text+=(current.text?'\n\n':'')+t;
+        }
+      });
+      if(current&&current.text.trim())_docxParsed.push(current);
+      renderDocxPreview();
+    }).catch(err=>{document.getElementById('docx-filename').textContent='Ошибка: '+err.message;});
+  };
+  reader.readAsArrayBuffer(file);
+}
+function renderDocxPreview(){
+  const wrap=document.getElementById('docx-preview-wrap');
+  const preview=document.getElementById('docx-chapters-preview');
+  if(!_docxParsed.length){
+    preview.innerHTML='<p style="color:var(--muted)">Заголовков не найдено.</p>';
+  } else {
+    preview.innerHTML=_docxParsed.map((ch,i)=>
+      '<div style="padding:10px 0;border-bottom:1px solid var(--divider)">'+
+      '<div style="font-weight:bold;color:var(--red);margin-bottom:4px">Глава '+(i+1)+': '+esc(ch.title)+'</div>'+
+      '<div style="color:var(--muted);font-size:0.82rem;white-space:pre-wrap;max-height:80px;overflow:hidden">'+esc(ch.text.slice(0,200))+(ch.text.length>200?'…':'')+'</div>'+
+      '</div>').join('');
+  }
+  wrap.style.display=_docxParsed.length?'':'none';
+}
+async function importDocxChapters(){
+  if(!_docxParsed.length)return;
+  const bookSel=document.getElementById('admin-chapter-book');
+  const bookId=parseInt(bookSel.value);
+  const msg=document.getElementById('docx-import-msg');
+  if(!bookId||isNaN(bookId)){showMsg(msg,'⚠ Сначала выберите произведение!','error');return;}
+  const existing=getChapters(bookId);
+  const maxOrder=existing.length?Math.max(...existing.map(c=>c.order||0)):0;
+  const moGen=['января','февраля','марта','апреля','мая','июня','июля','августа','сентября','октября','ноября','декабря'];
+  const now2=new Date();
+  const dateStr=now2.getDate()+' '+moGen[now2.getMonth()]+' '+now2.getFullYear();
+  const newChaps=_docxParsed.map((ch,i)=>({
+    id:'ch'+bookId+'-'+Date.now()+'-'+i+'-'+Math.random().toString(36).slice(2,6),
+    book_id:bookId, title:ch.title, text:ch.text, img:null,
+    order:maxOrder+i+1, date:dateStr
+  }));
+  // Вставляем чанками по 20 глав — Supabase не принимает 100+ строк за раз
+  const CHUNK=20;
+  const allInserted=[];
+  showMsg(msg,'⏳ Импортирую '+newChaps.length+' глав, подождите…','');
+  for(let i=0;i<newChaps.length;i+=CHUNK){
+    const chunk=newChaps.slice(i,i+CHUNK);
+    const {data:chunkData,error}=await sbFetch(
+      'chapters?select=id,book_id,title,img,order,date,publish_at',
+      {method:'POST', body:JSON.stringify(chunk),
+       headers:{'Prefer':'return=representation'}}
+    );
+    if(error){
+      showMsg(msg,'❌ Ошибка на главе '+(i+1)+': '+error.message,'error');
+      return;
+    }
+    if(chunkData) allInserted.push(...(Array.isArray(chunkData)?chunkData:[chunkData]));
+    showMsg(msg,'⏳ Загружено '+(Math.min(i+CHUNK,newChaps.length))+' из '+newChaps.length+'…','');
+  }
+  const chs=getData('chapters',[]); _cache['chapters']=[...chs,...allInserted];
+  showMsg(msg,'✅ Импортировано '+allInserted.length+' глав!','success');
+  renderAdminChapters();
+  if(currentBookId===bookId) renderChaptersList(bookId);
+  cancelDocxImport();
+}
+function cancelDocxImport(){
+  _docxParsed=[];
+  document.getElementById('docx-preview-wrap').style.display='none';
+  document.getElementById('docx-filename').textContent='';
+  document.getElementById('docx-import-input').value='';
+}
+async function adminDeleteChapter(bookId,chapId){
+  _confirmAsync('Удалить главу?', async ok => { if(!ok) return;
+    await sb.from('chapters').delete().eq('id',chapId);
+    const chs=getData('chapters',[]); _cache['chapters']=chs.filter(c=>String(c.id)!==String(chapId));
+    renderAdminChapters();
+    if(currentBookId===bookId) renderChaptersList(bookId);
+  });
+}
+function renderAdminChapters(){
+  const sel=document.getElementById('admin-chapter-book');
+  const bid=sel?parseInt(sel.value):NaN;
+  if(!bid||isNaN(bid)){
+    const list=document.getElementById('admin-chapters-list');
+    if(list) list.innerHTML='<p style="color:var(--muted);margin-top:8px">Выберите произведение.</p>';
+    return;
+  }
+  const chs=getChapters(bid);
+  const list=document.getElementById('admin-chapters-list');
+  list.innerHTML=chs.length?chs.map(ch=>
+    '<div class="ch-row"><span class="ch-row-title">'+esc(ch.title)+(isScheduled(ch)?' <span style="color:var(--gold);font-size:0.8rem">⏰ '+esc(fmtDateTime(ch.publish_at))+'</span>':'')+'</span>'+
+    '<span class="ch-row-date">'+esc(ch.date)+'</span>'+
+    '<button class="btn-sm" onclick="adminEditChapter('+bid+',\''+ch.id+'\')">✎ Ред.</button>'+
+    '<button class="btn-sm danger" onclick="adminDeleteChapter('+bid+',\''+ch.id+'\')">✕</button></div>').join('')
+    :'<p style="color:var(--muted);margin-top:8px">Глав ещё нет.</p>';
+}
+
+// — Книги
+async function adminSaveBook(){
+  const f=id=>document.getElementById(id).value.trim();
+  const badge=f('admin-book-badge'),title=f('admin-book-title'),author=f('admin-book-author'),translator=f('admin-book-translator')||null;
+  const genre=f('admin-book-genre'),meta=f('admin-book-meta'),desc=f('admin-book-desc');
+  const cover=f('admin-book-cover');
+  const tags=f('admin-book-tags');
+  const access_enabled=document.getElementById('admin-book-access-enabled').checked;
+  const price=Number(f('admin-book-price'))||null;
+  const free_chapters=Number(f('admin-book-free-chapters')||'0');
+  const access_code=f('admin-book-access-code');
+  const msg=document.getElementById('admin-books-msg');
+  if(!title){showMsg(msg,'Введите название.','error');return;}
+  if(!Number.isSafeInteger(free_chapters)||free_chapters<0||free_chapters>100000){showMsg(msg,'Укажите целое число бесплатных глав от 0 до 100000.','error');return;}
+  if(access_enabled && !access_code && !editingBookId){showMsg(msg,'Введите код доступа или отключите замок.','error');return;}
+  const codePatch = access_code ? {access_code} : (access_enabled ? {} : {access_code:null});
+  const books=getData('books',[]);
+  if(editingBookId){
+    const {error}=await sbUpdate('books',{badge,title,author,translator,genre,meta,tags,desc,cover:cover||null,access_enabled,price,free_chapters,...codePatch},'id',editingBookId);
+    if(error){showMsg(msg,'Ошибка: '+error.message,'error');return;}
+    const i=books.findIndex(b=>String(b.id)===String(editingBookId));
+    if(i!==-1) books[i]={...books[i],badge,title,author,translator,genre,meta,tags,desc,cover:cover||null,access_enabled,price,free_chapters};
+    _cache['books']=books;
+    try{const sc=JSON.parse(localStorage.getItem('_siteCache')||'{}');sc.books=books;localStorage.setItem('_siteCache',JSON.stringify(sc));}catch(_){}
+    showMsg(msg,'Обновлено!','success');
+  } else {
+    // Генерируем следующий id — берём максимальный существующий + 1
+    const maxId = books.reduce((mx,b)=>Math.max(mx,parseInt(b.id)||0),0);
+    const newId = maxId + 1;
+    const {data,error}=await sbFetch('books?select='+BOOK_COLS,{
+      method:'POST',
+      headers:{'Prefer':'return=representation'},
+      body:JSON.stringify({id:newId,badge,title,author,translator,genre,meta,tags,desc,cover:cover||null,access_enabled,price,free_chapters,access_code:access_code||null})
+    });
+    const insertedBook=Array.isArray(data)?data[0]:data;
+    if(!error && insertedBook){ books.push(insertedBook); showMsg(msg,'Добавлено!','success'); }
+    else { showMsg(msg,'Ошибка: '+(error?error.message:'нет данных'),'error'); return; }
+  }
+  _cache['books']=books; adminCancelBookEdit(); renderAdminBooks(); renderWorksGrid();
+}
+function adminEditBookForm(id){
+  const b=getData('books',[]).find(x=>String(x.id)===String(id)); if(!b)return;
+  document.getElementById('admin-book-badge').value=b.badge||'';
+  document.getElementById('admin-book-title').value=b.title||'';
+  document.getElementById('admin-book-author').value=b.author||'';
+  document.getElementById('admin-book-translator').value=b.translator||'';
+  document.getElementById('admin-book-genre').value=b.genre||'';
+  document.getElementById('admin-book-meta').value=b.meta||'';
+  document.getElementById('admin-book-tags').value=typeof b.tags==='object'?(b.tags||[]).join(', '):(b.tags||'');
+  document.getElementById('admin-book-desc').value=b.desc||'';
+  document.getElementById('admin-book-cover').value=b.cover||'';
+  document.getElementById('admin-book-access-enabled').checked=!!b.access_enabled;
+  document.getElementById('admin-book-price').value=b.price||'';
+  document.getElementById('admin-book-free-chapters').value=Number(b.free_chapters)||0;
+  document.getElementById('admin-book-access-code').value='';
+  document.getElementById('admin-book-access-code').placeholder=b.access_enabled?'Оставьте пустым, чтобы не менять':'Например: sword2024';
+  editingBookId=id;
+  document.getElementById('btn-cancel-book-edit').style.display='';
+  document.getElementById('editing-book-label').textContent='Редактирование: «'+b.title+'»';
+  showPage('admin'); initAdminPage(); switchAdminTab('books'); window.scrollTo(0,0);
+}
+function adminCancelBookEdit(){
+  editingBookId=null;
+  ['admin-book-badge','admin-book-title','admin-book-author','admin-book-translator','admin-book-genre','admin-book-meta','admin-book-tags','admin-book-desc','admin-book-cover','admin-book-access-code','admin-book-price']
+    .forEach(id=>document.getElementById(id).value='');
+  document.getElementById('admin-book-access-enabled').checked=false;
+  document.getElementById('admin-book-free-chapters').value='0';
+  document.getElementById('btn-cancel-book-edit').style.display='none';
+  document.getElementById('editing-book-label').textContent='';
+}
+async function adminDeleteBook(id){
+  _confirmAsync('Удалить?', async ok => { if(!ok) return;
+    await sb.from('books').delete().eq('id',id);
+    _cache['books']=getData('books',[]).filter(b=>b.id!==id);
+    renderAdminBooks(); renderWorksGrid();
+  });
+}
+function renderAdminBooks(){
+  document.getElementById('admin-books-list').innerHTML=getData('books',[]).map(b=>
+    '<li><span style="flex:1">'+(b.access_enabled?'🔒 ':'')+esc(b.title)+' <span style="color:var(--muted);font-size:0.8rem">· '+esc(b.author||'')+(b.access_enabled&&freePreviewCount(b.id)?' · Бесплатно: '+freePreviewCount(b.id)+' гл.':'')+'</span></span>'+
+    '<div style="display:flex;gap:6px">'+
+    '<button class="btn-sm" onclick="adminEditBookForm('+b.id+')">✎</button>'+
+    '<button class="btn-sm danger" onclick="adminDeleteBook('+b.id+')">✕</button></div></li>').join('');
+}
+
+// — Блог
+async function adminSaveBlogPost(){
+  const day=document.getElementById('admin-blog-day').value.trim();
+  const month=document.getElementById('admin-blog-month').value.trim();
+  const title=document.getElementById('admin-blog-title').value.trim();
+  const text=document.getElementById('admin-blog-text').value.trim();
+  const msg=document.getElementById('admin-blog-msg');
+  if(!title||!text){showMsg(msg,'Заполните заголовок и текст.','error');return;}
+  const posts=getData('blog_posts',[]);
+  if(editingBlogId){
+    await sb.from('blog_posts').update({day,month,title,text}).eq('id',editingBlogId);
+    const i=posts.findIndex(p=>p.id===editingBlogId);
+    if(i!==-1) posts[i]={...posts[i],day,month,title,text};
+    showMsg(msg,'Обновлено!','success');
+  } else {
+    const newId='b'+Date.now();
+    await sb.from('blog_posts').insert({id:newId,day,month,title,text});
+    posts.unshift({id:newId,day,month,title,text});
+    showMsg(msg,'Добавлено!','success');
+  }
+  _cache['blog_posts']=posts; adminCancelBlogEdit(); renderAdminBlogList(); renderBlogPosts();
+}
+function adminEditBlogForm(id){
+  const p=getData('blog_posts',[]).find(x=>x.id===id); if(!p)return;
+  document.getElementById('admin-blog-day').value=p.day;
+  document.getElementById('admin-blog-month').value=p.month;
+  document.getElementById('admin-blog-title').value=p.title;
+  document.getElementById('admin-blog-text').value=p.text;
+  editingBlogId=id;
+  document.getElementById('btn-cancel-blog-edit').style.display='';
+  document.getElementById('editing-blog-label').textContent='Редактирование: «'+p.title+'»';
+  showPage('admin'); initAdminPage(); switchAdminTab('blog'); window.scrollTo(0,0);
+}
+function adminCancelBlogEdit(){
+  editingBlogId=null;
+  ['admin-blog-day','admin-blog-month','admin-blog-title','admin-blog-text'].forEach(id=>document.getElementById(id).value='');
+  document.getElementById('btn-cancel-blog-edit').style.display='none';
+  document.getElementById('editing-blog-label').textContent='';
+}
+async function adminDeleteBlog(id){
+  _confirmAsync('Удалить?', async ok => { if(!ok) return;
+    await sb.from('blog_posts').delete().eq('id',id);
+    _cache['blog_posts']=getData('blog_posts',[]).filter(p=>p.id!==id);
+    renderAdminBlogList(); renderBlogPosts();
+  });
+}
+function renderAdminBlogList(){
+  document.getElementById('admin-blog-list').innerHTML=getData('blog_posts',[]).map(p=>
+    '<div class="ch-row"><span class="ch-row-title">'+esc(p.day)+' '+esc(p.month)+' — '+esc(p.title)+'</span>'+
+    '<button class="btn-sm" onclick="adminEditBlogForm(\''+jsq(p.id)+'\')">✎</button>'+
+    '<button class="btn-sm danger" onclick="adminDeleteBlog(\''+jsq(p.id)+'\')">✕</button></div>').join('');
+}
+async function loadAdminTexts(){
+  document.getElementById('admin-home-quote').value=getData('home_quote','');
+  document.getElementById('admin-home-desc').value=getData('home_desc','');
+  document.getElementById('admin-about-p1').value=getData('about_p1','');
+  document.getElementById('admin-about-p2').value=getData('about_p2','');
+}
+async function adminSaveTexts(){
+  const updates={
+    home_quote:document.getElementById('admin-home-quote').value,
+    home_desc:document.getElementById('admin-home-desc').value,
+    about_p1:document.getElementById('admin-about-p1').value,
+    about_p2:document.getElementById('admin-about-p2').value,
+  };
+  Object.assign(_cache, updates);
+  const {error} = await sb.from('site_texts').upsert({id:1,...updates},{onConflict:'id'});
+  const msgEl = document.getElementById('admin-texts-msg');
+  if(error){
+    console.error('adminSaveTexts error:', error);
+    showMsg(msgEl,'Ошибка: '+error.message,'error');
+    return;
+  }
+  applyTexts(); showMsg(msgEl,'Сохранено!','success');
+}
+
+// — Комментарии (Админ)
+async function renderAdminComments(){
+  const {data:allComs,error:comErr}=await sb.from('comments').select('*').order('created_at',{ascending:false});
+  if(comErr){console.error('renderAdminComments:', comErr.message); }
+  const list=document.getElementById('admin-comments-list');
+  if(!allComs||!allComs.length){
+    list.innerHTML=comErr
+      ?'<p style="color:var(--red)">Ошибка загрузки: '+esc(comErr.message)+'</p>'
+      :'<p style="color:var(--muted)">Комментариев нет.</p>';
+    return;
+  }
+  let html='',newCount=0;
+  allComs.forEach(c=>{
+    const isNewC=!c.is_admin&&!c.seen_by_admin;
+    if(isNewC) newCount++;
+    const book=getData('books',[]).find(x=>String(x.id)===String(c.book_id));
+    const chap=getData('chapters',[]).find(x=>x.id===c.chapter_id);
+    const sourceTxt=(book?book.title:'Книга '+c.book_id)+(chap?' · '+chap.title:'');
+    const replyHtml=c.reply_to_nickname?
+      '<div style="font-size:0.78rem;color:var(--muted);border-left:2px solid var(--red);padding-left:8px;margin-bottom:4px">↩ '+esc(c.reply_to_nickname)+': '+esc((c.reply_to_text||'').slice(0,60))+'</div>':'';
+    html+='<div class="comment-admin"'+(isNewC?' style="border-color:var(--red);background:rgba(139,26,26,0.06)"':'')+'>'+
+      '<div style="flex:1">'+
+      (isNewC?'<div class="notif-source">🔔 Новый</div>':'')+
+      '<div class="notif-source">📖 '+esc(sourceTxt)+'</div>'+
+      '<div style="font-size:0.88rem;margin:4px 0"><strong>'+esc(c.nickname)+'</strong>'+(c.is_admin?' <span style="color:var(--gold);font-size:0.75rem">[Админ]</span>':'')+' · '+esc(c.date)+'</div>'+
+      replyHtml+'<div>'+esc(c.text)+'</div></div>'+
+      '<button class="btn-sm danger" onclick="adminDelComment(\''+jsq(c.id)+'\')">✕</button></div>';
+  });
+  list.innerHTML=html;
+  const tabEl=document.querySelectorAll('.admin-tab')[4];
+  if(tabEl) tabEl.innerHTML='Комментарии'+(newCount?' <span class="admin-notif-dot"></span>':'')+' ('+allComs.length+')';
+}
+async function adminDelComment(cid){
+  await sb.from('comments').delete().eq('id',cid);
+  renderAdminComments();
+}
+
+// — Пользователи
+async function renderAdminUsers(){
+  const {data:users,error:usrErr}=await sb.from('users').select('*');
+  if(usrErr) console.error('renderAdminUsers:', usrErr);
+  const list=document.getElementById('admin-users-list');
+  const countEl=document.getElementById('admin-users-count');
+  if(!users||!users.length){
+    list.innerHTML=usrErr
+      ?'<p style="color:var(--red)">Ошибка: '+esc(usrErr.message)+'. Нужны RLS политики для таблицы users.</p>'
+      :'<p style="color:var(--muted)">Нет пользователей.</p>';
+    if(countEl)countEl.textContent='';
+    return;
+  }
+  const others=users.filter(u=>u.role!=='admin');
+  if(countEl)countEl.textContent='— '+others.length+' чел.';
+  const banned=others.filter(u=>u.banned).length;
+  let html='<div style="font-size:0.82rem;color:var(--muted);margin-bottom:14px">Активных: '+(others.length-banned)+' · Заблокированных: '+banned+'</div>';
+  others.forEach(u=>{
+    html+='<div class="ch-row" style="'+(u.banned?'opacity:0.6':'')+'">' +
+      '<div style="flex:1 1 160px;min-width:0"><div style="font-size:0.95rem;font-weight:500;overflow-wrap:anywhere">'+esc(u.nickname||'—')+'</div>'+
+      '<div style="font-size:0.78rem;color:var(--muted);overflow-wrap:anywhere">'+esc(u.email||u.id)+'</div></div>'+
+      '<div style="display:flex;gap:8px;align-items:center;flex-shrink:0;margin-left:auto">'+
+      '<span style="font-size:0.75rem;padding:3px 10px;border:1px solid '+(u.banned?'var(--red)':'var(--success)')+';color:'+(u.banned?'var(--red)':'var(--success)')+'">'+
+        (u.banned?'Заблокирован':'Активен')+'</span>'+
+      '<button class="btn-sm '+(u.banned?'':'danger')+'" onclick="toggleBan(\''+jsq(u.id)+'\','+!!u.banned+')">'+
+        (u.banned?'Разбанить':'Забанить')+'</button></div></div>';
+  });
+  list.innerHTML=html;
+}
+async function toggleBan(uid,isBanned){
+  await sb.from('users').update({banned:!isBanned}).eq('id',uid);
+  renderAdminUsers();
+}
+
+// ═══ ФОРУМ ══════════════════════════════════════
+let _currentThreadId = null;
+let _forumAttachFiles = { new: [], reply: [] };
+let _forumChannel = null;
+
+function unsubForumThreads(){}
+function unsubForumPosts(){
+  if(_forumChannel){ sb.removeChannel(_forumChannel); _forumChannel=null; }
+}
+
+async function renderForumThreads(){
+  const list = document.getElementById('forum-threads-list');
+  const btn = document.getElementById('forum-new-btn');
+  if (!list) return;
+  if (btn) btn.style.display = currentUser ? '' : 'none';
+
+  const {data:threads, error:threadsErr} = await sb.from('forum_threads').select('*').order('last_at',{ascending:false});
+  if(threadsErr) {
+    console.error('❌ forum_threads load error:', threadsErr.message);
+    list.innerHTML = '<p style="color:var(--muted)">Ошибка загрузки тем: '+esc(threadsErr.message)+'</p>';
+    return;
+  }
+  if(!threads||!threads.length){
+    list.innerHTML = '<p style="color:var(--muted)">Тем пока нет. Создайте первую!</p>';
+    return;
+  }
+  list.innerHTML = '';
+  threads.forEach(t => {
+    const threadEl = document.createElement('div');
+    threadEl.className = 'forum-thread';
+    threadEl.onclick = () => openForumThread(t.id);
+    const av = t.author_avatar?'<img src="'+safeImg(t.author_avatar)+'">':esc((t.author_name||'?')[0]);
+    threadEl.innerHTML = '<div class="forum-thread-head">'+
+      '<div class="forum-thread-avatar">'+av+'</div>'+
+      '<div class="forum-thread-meta">'+
+        '<div class="forum-thread-title">'+esc(t.title||'')+'</div>'+
+        '<div class="forum-thread-sub"><span>'+esc(t.author_name||'')+'</span><span>'+esc(t.date||'')+'</span></div>'+
+      '</div>'+
+      '<div class="forum-thread-count">💬 '+(Math.max(0,Number(t.post_count)||0))+'</div>'+
+    '</div>';
+    list.appendChild(threadEl);
+  });
+}
+
+function openForumThread(threadId){
+  _currentThreadId = threadId;
+  _navStack.push({ type: 'saved' });
+  try{history.pushState({page:'forum-thread',threadId},'');}catch(_){}
+  showPageRaw('forum-thread');
+  loadForumThread(threadId);
+}
+
+async function loadForumThread(threadId){
+  unsubForumPosts();
+  const header = document.getElementById('forum-thread-header');
+  const postsEl = document.getElementById('forum-thread-posts');
+  const composeEl = document.getElementById('forum-thread-compose');
+  header.innerHTML = '<button class="btn-plain" onclick="goBack()" style="margin-bottom:16px">← К форуму</button><div id="forum-thread-title-display" style="font-family:\'Playfair Display\',serif;font-size:1.4rem;color:var(--ink);margin-bottom:20px"></div>';
+  postsEl.innerHTML = '<p style="color:var(--muted)">Загрузка...</p>';
+
+  const {data:t} = await sb.from('forum_threads').select('title').eq('id',threadId).maybeSingle();
+  const titleEl = document.getElementById('forum-thread-title-display');
+  if(titleEl && t) titleEl.textContent = t.title||'';
+
+  async function loadPosts(){
+    const {data:posts, error:postsErr} = await sb.from('forum_posts').select('*').eq('thread_id',threadId).order('created_at');
+    if(postsErr) console.error('loadPosts error:',postsErr.message);
+    if(!posts||!posts.length){ postsEl.innerHTML='<p style="color:var(--muted)">Сообщений нет.</p>'; renderForumCompose(composeEl,threadId); return; }
+    const isAdmin = currentUser && currentUser.role === 'admin';
+    let html = '';
+    posts.forEach(p => {
+      const av = p.author_avatar ? '<img src="'+safeImg(p.author_avatar)+'">' : esc((p.author_name||'?')[0]);
+      const canDel = isAdmin || (currentUser && currentUser.uid === p.author_uid);
+      const media = Array.isArray(p.media)?p.media.filter(m=>m&&typeof m==='object'):[];
+      let mediaHtml='';
+      if(media.length) mediaHtml='<div class="forum-post-media">'+media.map(m=>m.type==='image'&&safeImg(m.url)?'<img src="'+safeImg(m.url)+'" style="max-width:100%;max-height:280px;object-fit:contain;border:1px solid var(--divider)">':'<span>📄 '+esc(m.name||'Файл')+'</span>').join('')+'</div>';
+      html += '<div class="forum-post" id="fp-'+esc(p.id)+'">'+
+        '<div class="forum-post-avatar">'+av+'</div>'+
+        '<div class="forum-post-body">'+
+          '<div class="forum-post-meta">'+
+            '<span class="forum-post-author">'+esc(p.author_name)+'</span>'+
+            (p.is_admin?'<span class="forum-post-admin-badge">Админ</span>':'')+
+            '<span>'+esc(p.date)+'</span>'+
+            (canDel?'<button class="forum-post-del" onclick="deleteForumPost(\''+jsq(p.id)+'\')">✕</button>':'')+
+          '</div>'+
+          '<div class="forum-post-text">'+esc(p.text)+'</div>'+
+          mediaHtml+
+        '</div></div>';
+    });
+    postsEl.innerHTML = html;
+    renderForumCompose(composeEl, threadId);
+  }
+  await loadPosts();
+  // Realtime
+  _forumChannel = sb.channel('forum-'+threadId)
+    .on('postgres_changes',{event:'*',schema:'public',table:'forum_posts',filter:'thread_id=eq.'+threadId},
+      ()=>loadPosts()).subscribe();
+}
+
+function renderForumCompose(el, threadId){
+  if(!currentUser){ el.innerHTML='<div class="locked-notice">Чтобы писать, <a onclick="openAuthModal(\'login\')">войдите</a>.</div>'; return; }
+  el.innerHTML='<div class="forum-compose">'+
+    '<textarea id="forum-reply-inp" placeholder="Написать сообщение..."></textarea>'+
+    '<div id="forum-reply-attach-preview" class="forum-attach-preview"></div>'+
+    '<div class="forum-compose-actions">'+
+      '<button class="btn-plain filled" onclick="submitForumPost(\''+jsq(threadId)+'\')">Отправить</button>'+
+      '<label class="forum-attach-btn" style="cursor:pointer">📎 Прикрепить<input type="file" id="forum-reply-file-inp" multiple accept="image/*" style="display:none" onchange="forumPreviewAttach(\'reply\',event)"></label>'+
+    '</div></div>';
+}
+
+function _renderForumAttachPreview(slot){
+  const previewId=slot==='new'?'forum-new-attach-preview':'forum-reply-attach-preview';
+  const wrap=document.getElementById(previewId); if(!wrap)return;
+  wrap.innerHTML='';
+  _forumAttachFiles[slot].forEach(function(f,i){
+    const item=document.createElement('div'); item.className='forum-attach-item';
+    if(f.type.startsWith('image/')){const img=document.createElement('img');img.src=URL.createObjectURL(f);item.appendChild(img);}
+    else{item.innerHTML='<div style="padding:8px;font-size:0.78rem;color:var(--muted)">'+esc(f.name)+'</div>';}
+    const rm=document.createElement('button'); rm.className='rm'; rm.textContent='✕';
+    (function(idx){rm.onclick=function(){_forumAttachFiles[slot].splice(idx,1);_renderForumAttachPreview(slot);};})(i);
+    item.appendChild(rm); wrap.appendChild(item);
+  });
+}
+function forumPreviewAttach(slot, e){
+  const files=[...e.target.files];
+  _forumAttachFiles[slot]=(_forumAttachFiles[slot]||[]).concat(files);
+  _renderForumAttachPreview(slot);
+}
+const MAX_FILE_MB=5;
+// Конвертация файла в base64 dataURL
+function _fileToB64(file){return new Promise((res,rej)=>{const r=new FileReader();r.onload=()=>res(r.result);r.onerror=rej;r.readAsDataURL(file);});}
+async function uploadForumFiles(slot){
+  const files=_forumAttachFiles[slot]||[];
+  _forumAttachFiles[slot]=[];
+  if(!files.length) return [];
+  const media=[];
+  for(const f of files){
+    if(f.size>MAX_FILE_MB*1024*1024){_alert('Файл «'+f.name+'» больше '+MAX_FILE_MB+' МБ, пропущен.');continue;}
+    try{
+      let blob=f;
+      if(f.type.startsWith('image/')){
+        try{blob=await compressImage(f,1200);}catch(_){blob=f;}
+      }
+      // Пробуем Storage с таймаутом 8 секунд
+      let uploaded=false;
+      try{
+        const ext=(f.name.split('.').pop()||'bin').toLowerCase();
+        const path='forum/'+(currentUser?currentUser.uid:'anon')+'/'+Date.now()+'-'+Math.random().toString(36).slice(2,7)+'.'+ext;
+        const uploadPromise=sb.storage.from('forum').upload(path,blob,{upsert:false,contentType:f.type||'application/octet-stream'});
+        const timeout=new Promise((_,rej)=>setTimeout(()=>rej(new Error('timeout')),8000));
+        const {error:upErr}=await Promise.race([uploadPromise,timeout]);
+        if(!upErr){
+          const {data:urlData}=sb.storage.from('forum').getPublicUrl(path);
+          media.push({url:urlData.publicUrl,type:f.type.startsWith('image/')?'image':'file',name:f.name});
+          uploaded=true;
+        }
+      }catch(_){}
+      // Fallback: base64 (всегда работает, любой размер до MAX_FILE_MB)
+      if(!uploaded){ _alert('Не удалось загрузить «'+f.name+'». Попробуйте позже.'); }
+    }catch(e){console.error('uploadForumFiles error:',e.message);}
+  }
+  return media;
+}
+
+function openNewThreadModal(){if(!currentUser){openAuthModal('login');return;}document.getElementById('forum-thread-modal').classList.add('active');}
+function closeNewThreadModal(){
+  document.getElementById('forum-thread-modal').classList.remove('active');
+  document.getElementById('forum-thread-title-inp').value='';
+  document.getElementById('forum-thread-text-inp').value='';
+  _forumAttachFiles.new=[];
+  const p=document.getElementById('forum-new-attach-preview'); if(p)p.innerHTML='';
+}
+async function submitNewThread(){
+  const msg=document.getElementById('forum-new-thread-msg');
+  if(!currentUser){closeNewThreadModal();openAuthModal('login');return;}
+  const title=document.getElementById('forum-thread-title-inp').value.trim();
+  const text=document.getElementById('forum-thread-text-inp').value.trim();
+  if(!title||!text){showMsg(msg,'Заполните название и текст.','error');return;}
+  const btn=document.querySelector('#forum-thread-modal .btn-plain.filled');
+  if(btn){btn.disabled=true;btn.textContent='Создание...';}
+  showMsg(msg,'','');
+  try{
+    const media=await uploadForumFiles('new');
+    const date=new Date().toLocaleDateString('ru-RU',{day:'2-digit',month:'long',year:'numeric'});
+    const tid=crypto.randomUUID?crypto.randomUUID():'ft'+Date.now()+'-'+Math.random().toString(36).slice(2,8);
+    const pid=crypto.randomUUID?crypto.randomUUID():'fp'+Date.now()+'-'+Math.random().toString(36).slice(2,8);
+
+    // Шаг 1: пробуем вставить тему с полными данными
+    let newThread=null;
+    const fullThread={id:tid,title,author_uid:currentUser.uid,author_name:currentUser.nickname||currentUser.email,author_avatar:currentUser.avatar||null,is_admin:currentUser.role==='admin',date,last_at:Date.now(),post_count:1};
+    const {data:d1,error:e1}=await sb.from('forum_threads').insert(fullThread).select().maybeSingle();
+    if(e1){
+      console.error('forum_threads full insert error:',e1.message);
+      showMsg(msg,'⏳ Пробуем упрощённую вставку...','');
+      // Шаг 2: вставка только базовых колонок
+      const minThread={id:tid,title,date,last_at:Date.now(),post_count:1};
+      const {data:d2,error:e2}=await sb.from('forum_threads').insert(minThread).select().maybeSingle();
+      if(e2){
+        console.error('forum_threads min insert error:',e2.message);
+        showMsg(msg,'❌ Ошибка: '+e2.message,'error');
+        return;
+      }
+      newThread=d2;
+    } else {
+      newThread=d1;
+    }
+    if(!newThread||!newThread.id){
+      showMsg(msg,'❌ Тема не создана — нет ответа от сервера','error');
+      return;
+    }
+
+    // Шаг 2: вставляем первый пост
+    const fullPost={id:pid,thread_id:newThread.id,text,media,author_uid:currentUser.uid,author_name:currentUser.nickname||currentUser.email,author_avatar:currentUser.avatar||null,is_admin:currentUser.role==='admin',date};
+    const {error:ep1}=await sb.from('forum_posts').insert(fullPost);
+    if(ep1){
+      console.error('forum_posts full insert error:',ep1.message);
+      const minPost={id:pid,thread_id:newThread.id,text,date};
+      const {error:ep2}=await sb.from('forum_posts').insert(minPost);
+      if(ep2){
+        console.error('forum_posts min insert error:',ep2.message);
+        showMsg(msg,'❌ Ошибка поста: '+ep2.message,'error');
+        return;
+      }
+    }
+
+    closeNewThreadModal();
+    renderForumThreads();
+    openForumThread(newThread.id);
+  }catch(e){
+    console.error('submitNewThread exception:',e);
+    showMsg(msg,'❌ Исключение: '+e.message,'error');
+  }finally{
+    if(btn){btn.disabled=false;btn.textContent='Создать тему';}
+  }
+}
+
+async function submitForumPost(threadId){
+  if(!currentUser){openAuthModal('login');return;}
+  const inp=document.getElementById('forum-reply-inp');
+  const text=(inp?inp.value:'').trim();
+  if(!text&&!(_forumAttachFiles.reply&&_forumAttachFiles.reply.length)) return;
+  const btn=document.querySelector('#forum-thread-compose .btn-plain.filled');
+  if(btn){btn.disabled=true;btn.textContent='Отправка...';}
+  try{
+    const media=await uploadForumFiles('reply');
+    const date=new Date().toLocaleDateString('ru-RU',{day:'2-digit',month:'long',year:'numeric'});
+    const pid=crypto.randomUUID?crypto.randomUUID():'fp'+Date.now()+'-'+Math.random().toString(36).slice(2,8);
+    const fullPost={id:pid,thread_id:threadId,text,media,author_uid:currentUser.uid,author_name:currentUser.nickname||currentUser.email,author_avatar:currentUser.avatar||null,is_admin:currentUser.role==='admin',date};
+    const {error:ep1}=await sb.from('forum_posts').insert(fullPost);
+    if(ep1){
+      console.error('forum_posts insert error:',ep1.message);
+      const minPost={id:pid,thread_id:threadId,text,date};
+      const {error:ep2}=await sb.from('forum_posts').insert(minPost);
+      if(ep2){_alert('Ошибка: '+ep2.message);return;}
+    }
+    // Счётчик и время активности вычисляются триггером в базе.
+    if(inp)inp.value='';
+    const pr=document.getElementById('forum-reply-attach-preview');if(pr)pr.innerHTML='';
+  }catch(e){
+    console.error('submitForumPost exception:',e);
+    _alert('Ошибка: '+e.message);
+  }finally{
+    if(btn){btn.disabled=false;btn.textContent='Отправить';}
+  }
+}
+
+async function deleteForumPost(postId){
+  _confirmAsync('Удалить сообщение?', async ok=>{
+    if(!ok) return;
+    await sb.from('forum_posts').delete().eq('id',postId);
+    if(_currentThreadId) loadForumThread(_currentThreadId);
+  });
+}
+
+// ═══ MISC ══════════════════════════════════════
+window.addEventListener('error', e => { console.warn('JS error:', e.message); });
+window.addEventListener('unhandledrejection', e => { console.warn('Unhandled rejection:', e.reason); });
+
+(function(){
+  let _tx=0,_ty=0;
+  document.addEventListener('touchstart',e=>{ if(e.touches.length!==1)return; _tx=e.touches[0].clientX; _ty=e.touches[0].clientY; },{passive:true});
+  document.addEventListener('touchend',e=>{
+    if(e.changedTouches.length!==1)return;
+    const dx=e.changedTouches[0].clientX-_tx;
+    const dy=e.changedTouches[0].clientY-_ty;
+    if(Math.abs(dx)<60||Math.abs(dx)<Math.abs(dy))return;
+    const chPage=document.getElementById('page-chapter');
+    if(!chPage||!chPage.classList.contains('active'))return;
+    const chs=getChapters(currentBookId);
+    if(dx<0){ if(currentChapIdx<chs.length-1) openChapter(currentBookId,currentChapIdx+1); }
+    else { if(currentChapIdx>0) openChapter(currentBookId,currentChapIdx-1); else goBack(); }
+  },{passive:true});
+})();
+window.addEventListener('popstate',e=>{
+  if(!_appReady) return;
+  e.preventDefault();
+  if(_navStack.length>0){ goBack(); } else { showPageRaw('main'); }
+});
+
+(function(){
+  const tg = window.Telegram && window.Telegram.WebApp;
+  if(!tg) return;
+  tg.ready();
+  function updateTgBack(){ if(_navStack.length>0){ tg.BackButton.show(); } else { tg.BackButton.hide(); } }
+  tg.BackButton.onClick(function(){ if(_navStack.length>0){ goBack(); } else { tg.BackButton.hide(); } updateTgBack(); });
+  const _origShowPage=showPage, _origGoBack=goBack, _origShowPageRaw=showPageRaw;
+  window.showPage=function(n){ _origShowPage(n); updateTgBack(); };
+  window.goBack=function(){ _origGoBack(); updateTgBack(); };
+  window.showPageRaw=function(n){ _origShowPageRaw(n); updateTgBack(); };
+})();
+
+onSiteDomReady(()=>{
+  let saved='light';
+  try{saved=localStorage.getItem('theme')||'light';}catch(_){}
+  applyTheme(saved);
+  window.addEventListener('scroll',()=>{ document.getElementById('btn-top').classList.toggle('show',window.scrollY>400); updateReadProgress(); saveReadPosThrottled(); },{passive:true});
+  if(window.IntersectionObserver){
+    const obs=new IntersectionObserver(en=>en.forEach(e=>{if(e.isIntersecting)e.target.classList.add('visible');}),{threshold:0.1});
+    document.querySelectorAll('.fade-in').forEach(el=>obs.observe(el));
+  } else { document.querySelectorAll('.fade-in').forEach(el=>el.classList.add('visible')); }
+  setTimeout(()=>document.querySelectorAll('.fade-in').forEach(el=>el.classList.add('visible')),1500);
+  try{history.replaceState({page:'main'},'');}catch(_){}
+  loadSiteData();
+  renderNav();
+  renderForumThreads();
+  setTimeout(()=>{ _appReady = true; }, 300);
+  checkAuthAction();
+  checkPaymentReturn();
+  const _doc=new URLSearchParams(location.search).get('doc');
+  if(_doc==='privacy'||_doc==='terms') document.getElementById(_doc+'-modal').classList.add('active');
+});
+
+// ═══ СБРОС ПАРОЛЯ ══════════════════════════════
+async function doResetPassword(){
+  const pwd = document.getElementById('reset-new-password').value.trim();
+  const msg = document.getElementById('reset-msg');
+  if(pwd.length < 6){ msg.innerHTML='<span style="color:var(--red);font-size:0.88rem">Минимум 6 символов.</span>'; return; }
+
+  // Используем токен сохранённый при PASSWORD_RECOVERY — без getSession()
+  const token = _recoveryToken || sessionStorage.getItem('_sbRecoveryAt') || sessionStorage.getItem('_recoveryAt');
+  if(!token){
+    msg.innerHTML='<span style="color:var(--red);font-size:0.88rem">Ошибка: сессия не найдена. Запроси новую ссылку.</span>';
+    return;
+  }
+
+  try{
+    const res = await fetch(SUPABASE_URL+'/auth/v1/user', {
+      method: 'PUT',
+      headers: {
+        'apikey': SUPABASE_ANON_KEY,
+        'Authorization': 'Bearer '+token,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify({password: pwd})
+    });
+    if(!res.ok){
+      const e = await res.json().catch(()=>({message:res.statusText}));
+      msg.innerHTML='<span style="color:var(--red);font-size:0.88rem">Ошибка: '+esc(e.msg||e.message||res.statusText)+'</span>';
+    } else {
+      _recoveryToken = null;
+      try{
+        sessionStorage.removeItem('_sbRecoveryAt');
+        sessionStorage.removeItem('_sbRecoveryRt');
+        sessionStorage.removeItem('_sbRecoveryType');
+        sessionStorage.removeItem('_recoveryAt');
+      }catch(_){}
+      msg.innerHTML='<span style="color:var(--success);font-size:0.88rem">Пароль изменён! Войдите.</span>';
+      setTimeout(()=>{ document.getElementById('reset-password-modal').classList.remove('active'); openAuthModal('login'); }, 2000);
+    }
+  }catch(e){
+    msg.innerHTML='<span style="color:var(--red);font-size:0.88rem">Ошибка: '+esc(e.message)+'</span>';
+  }
+}
+function checkAuthAction(){
+  const params = new URLSearchParams(window.location.search);
+  const mode = params.get('mode');
+  const savedType = sessionStorage.getItem('_sbRecoveryType');
+  const savedAt = sessionStorage.getItem('_sbRecoveryAt');
+
+  if(mode === 'resetPassword' || savedType === 'recovery' || savedAt){
+    if(savedAt) _recoveryToken = savedAt;
+    document.getElementById('reset-password-modal').classList.add('active');
+    try{history.replaceState({}, '', window.location.pathname);}catch(_){}
+  }
+}
+
+// ═══ ПОИСК ═══════════════════════════════════════
+let _searchTimer=null;
+function doSearch(q){
+  q=q.trim();
+  const clear=document.getElementById('search-clear');
+  const res=document.getElementById('search-results');
+  if(clear) clear.style.display=q?'':'none';
+  clearTimeout(_searchTimer);
+  if(!q){ res.style.display='none'; return; }
+  _searchTimer=setTimeout(()=>{
+    const books=getData('books',[]);
+    const posts=getData('blog_posts',[]);
+    let items=[];
+    books.forEach(b=>{
+      if(b.title&&b.title.toLowerCase().includes(q.toLowerCase()))
+        items.push({type:'book',icon:'📖',label:b.title,sub:b.author||'',action:'openBookModal('+b.id+')'});
+      getChapters(b.id).forEach((ch,i)=>{
+        if(ch.title&&ch.title.toLowerCase().includes(q.toLowerCase()))
+          items.push({type:'chapter',icon:'📄',label:ch.title,sub:b.title,action:'openChapter('+b.id+','+i+')'});
+      });
+    });
+    posts.forEach(p=>{
+      if((p.title||'').toLowerCase().includes(q.toLowerCase())||(p.text||'').toLowerCase().includes(q.toLowerCase()))
+        items.push({type:'blog',icon:'✍️',label:p.title||'Без названия',sub:'Блог',action:'showSection(\'blog\')'});
+    });
+    if(!items.length){
+      res.innerHTML='<div style="padding:16px 20px;color:var(--muted);font-size:0.9rem">Ничего не найдено</div>';
+    } else {
+      res.innerHTML=items.slice(0,8).map(it=>
+        '<div onclick="'+it.action+';clearSearch()" style="display:flex;align-items:center;gap:12px;padding:12px 20px;cursor:pointer;border-bottom:1px solid var(--divider);transition:background 0.2s" onmouseover="this.style.background=\'rgba(139,26,26,0.05)\'" onmouseout="this.style.background=\'\'">'+
+        '<span style="font-size:1.2rem">'+it.icon+'</span>'+
+        '<div><div style="font-size:0.95rem;color:var(--ink)">'+esc(it.label)+'</div><div style="font-size:0.78rem;color:var(--muted)">'+esc(it.sub)+'</div></div></div>'
+      ).join('');
+    }
+    res.style.display='block';
+  },200);
+}
+function clearSearch(){
+  const inp=document.getElementById('search-input');
+  const res=document.getElementById('search-results');
+  const clear=document.getElementById('search-clear');
+  if(inp)inp.value='';
+  if(res)res.style.display='none';
+  if(clear)clear.style.display='none';
+}
+document.addEventListener('click',e=>{
+  if(!e.target.closest('#search-bar-wrap')) clearSearch();
+});
+
+// ═══ РЕАКЦИИ ═════════════════════════════════════
+const REACTION_EMOJIS=['❤️','🔥','😭','😂','😮'];
+let _reactChapterId=null;
+async function renderReactions(chapterId){
+  _reactChapterId=String(chapterId);
+  const wrap=document.getElementById('chapter-reactions');
+  if(!wrap) return;
+  wrap.innerHTML='<span style="font-size:0.8rem;color:var(--muted)">Загрузка реакций…</span>';
+  const {data,error}=await sb.from('reactions').select('emoji,user_uid').eq('chapter_id',String(chapterId));
+  if(error){ wrap.innerHTML=''; return; }
+  const counts=Object.create(null);
+  const mine=new Set();
+  (data||[]).forEach(r=>{
+    if(!REACTION_EMOJIS.includes(r.emoji))return;
+    counts[r.emoji]=(counts[r.emoji]||0)+1;
+    if(currentUser && String(r.user_uid)===String(currentUser.uid)) mine.add(r.emoji);
+  });
+  wrap.innerHTML='<span style="font-size:0.8rem;color:var(--muted);margin-right:4px">Реакция:</span>'+
+    REACTION_EMOJIS.map(em=>{
+      const cnt=counts[em]||0;
+      const active=mine.has(em);
+      return '<button onclick="toggleReaction(\''+em+'\')" style="border:1px solid '+(active?'var(--red)':'var(--divider)')+';background:'+(active?'rgba(139,26,26,0.08)':'transparent')+';border-radius:20px;padding:5px 12px;cursor:pointer;font-size:1rem;color:var(--ink);transition:all 0.2s">'+em+(cnt?' <span style="font-size:0.78rem;color:var(--muted)">'+cnt+'</span>':'')+'</button>';
+    }).join('');
+}
+async function toggleReaction(emoji){
+  if(!currentUser){openAuthModal('login');return;}
+  const cid=_reactChapterId; if(!cid)return;
+  const uid=String(currentUser.uid);
+  const {data:existing}=await sb.from('reactions').select('id').eq('chapter_id',cid).eq('user_uid',uid).eq('emoji',emoji).maybeSingle();
+  if(existing){ await sb.from('reactions').delete().eq('id',existing.id); }
+  else { await sb.from('reactions').insert({chapter_id:cid, user_uid:uid, emoji}); }
+  renderReactions(cid);
+}
+
+// ═══ СТАТИСТИКА ══════════════════════════════════
+async function openStatsModal(){
+  if(!currentUser){openAuthModal('login');return;}
+  document.getElementById('stats-modal').classList.add('active');
+  const modal=document.getElementById('stats-body');
+  modal.innerHTML='<div style="color:var(--muted);text-align:center;padding:24px">Загрузка…</div>';
+  const books=getData('books',[]);
+  let totalChaps=0,readChaps=0;
+  const bookRows=books.map(b=>{
+    const chs=getChapters(b.id);
+    const prog=bookProgress(b.id);
+    totalChaps+=chs.length; readChaps+=prog.read;
+    const pct=chs.length?Math.round(prog.read/chs.length*100):0;
+    return '<div style="margin-bottom:14px"><div style="display:flex;justify-content:space-between;font-size:0.88rem;margin-bottom:4px"><span>'+esc(b.title)+'</span><span style="color:var(--muted)">'+prog.read+'/'+chs.length+'</span></div>'+
+      '<div style="height:6px;background:var(--divider);border-radius:3px"><div style="height:6px;background:var(--red);border-radius:3px;width:'+pct+'%"></div></div></div>';
+  }).join('');
+  modal.innerHTML=
+    '<div style="display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-bottom:24px">'+
+    '<div style="background:var(--card-bg);border:1px solid var(--divider);padding:16px;text-align:center"><div style="font-size:2rem;font-weight:bold;color:var(--red)">'+readChaps+'</div><div style="font-size:0.78rem;color:var(--muted);text-transform:uppercase;letter-spacing:0.1em">Глав прочитано</div></div>'+
+    '<div style="background:var(--card-bg);border:1px solid var(--divider);padding:16px;text-align:center"><div style="font-size:2rem;font-weight:bold;color:var(--red)">'+totalChaps+'</div><div style="font-size:0.78rem;color:var(--muted);text-transform:uppercase;letter-spacing:0.1em">Глав всего</div></div>'+
+    '</div>'+
+    '<div style="font-size:0.75rem;letter-spacing:0.2em;text-transform:uppercase;color:var(--gold);margin-bottom:12px">Прогресс по книгам</div>'+
+    bookRows;
+}
+
+// ═══ УВЕДОМЛЕНИЯ ═════════════════════════════════
+// Извлекаем timestamp из id вида "ch1-1774980154268-abc" или "ch10-1777237498136-yw8y3"
+function getChapterTs(id) {
+  const parts = (id||'').replace(/^ch/,'').split('-');
+  // Формат: ch{bookId}-{timestamp}-{random}
+  // parts[0] = bookId (1, 10, ...), parts[1] = timestamp (13 цифр)
+  const candidate = parseInt(parts[1]||'0');
+  return candidate > 1000000000000 ? candidate : parseInt(parts[0]||'0');
+}
+let _notifs=[];
+// Парсим дату вида "26 апреля 2026 г." или "26 апреля 2026" в timestamp
+function _parseDateRu(dateStr){
+  if(!dateStr)return 0;
+  const mo={'января':0,'февраля':1,'марта':2,'апреля':3,'мая':4,'июня':5,
+    'июля':6,'августа':7,'сентября':8,'октября':9,'ноября':10,'декабря':11};
+  const p=dateStr.trim().replace(' г.','').split(' ');
+  if(p.length<3)return 0;
+  const d=new Date(+p[2],mo[p[1]]||0,+p[0]);
+  return isNaN(d)?0:d.getTime();
+}
+let _replyNotifs=[];
+async function loadNotifs(){
+  if(!currentUser)return;
+  const uid=currentUser.uid;
+  let newCh=0,newRep=0;
+  try{
+    const allChaps=getData('chapters',[]).filter(c=>!isScheduled(c));
+    const subs=getSubs();
+    const books=getData('books',[]).filter(b=>!subs.length||subs.some(x=>String(x)===String(b.id)));
+    const lastByBook=[];
+    for(const bk of books){
+      const chs=allChaps.filter(c=>String(c.book_id)===String(bk.id));
+      chs.sort((a,b)=>(b.order||0)-(a.order||0));
+      lastByBook.push(...chs.slice(0,3));
+    }
+    lastByBook.sort((a,b)=>{
+      const da=_parseDateRu(a.date), db=_parseDateRu(b.date);
+      if(db!==da)return db-da;
+      return (b.order||0)-(a.order||0);
+    });
+    _notifs=lastByBook.slice(0,20);
+    const seenKey='notif_seen_'+uid;
+    if(!localStorage.getItem(seenKey)) localStorage.setItem(seenKey, Date.now());
+    const lastSeen=parseInt(localStorage.getItem('notif_last_seen_ts_'+uid)||localStorage.getItem(seenKey)||'0');
+    newCh=_notifs.filter(c=>_parseDateRu(c.date)>lastSeen).length;
+  }catch(e){ console.warn('loadNotifs chapters:', e); }
+  try{
+    const {data:reps,error}=await sb.from('comments').select('id,nickname,text,book_id,chapter_id,created_at,reply_to_text')
+      .eq('reply_to_uid',uid).order('created_at',{ascending:false}).limit(20);
+    if(!error){
+      _replyNotifs=reps||[];
+      const repSeenKey='notif_rep_seen_'+uid;
+      if(!localStorage.getItem(repSeenKey)) localStorage.setItem(repSeenKey, Date.now());
+      const repSeen=parseInt(localStorage.getItem(repSeenKey)||'0');
+      newRep=_replyNotifs.filter(c=>new Date(c.created_at).getTime()>repSeen).length;
+    }
+  }catch(e){ console.warn('loadNotifs replies:', e); }
+  const total=newCh+newRep;
+  const badge=document.getElementById('notif-badge');
+  if(badge){
+    if(total>0){ badge.textContent=total>9?'9+':total; badge.style.display='block'; }
+    else badge.style.display='none';
+  }
+}
+async function openNotifModal(){
+  if(!currentUser){ openAuthModal('login'); return; }
+  document.getElementById('notif-modal').classList.add('active');
+  const body=document.getElementById('notif-body');
+  body.innerHTML='<div style="color:var(--muted);padding:16px;text-align:center">Загрузка…</div>';
+  await loadNotifs();
+  const uid=currentUser.uid;
+  const maxDateTs=_notifs.reduce((mx,c)=>Math.max(mx,_parseDateRu(c.date)),0);
+  localStorage.setItem('notif_seen_'+uid, Date.now());
+  if(maxDateTs) localStorage.setItem('notif_last_seen_ts_'+uid, maxDateTs);
+  localStorage.setItem('notif_rep_seen_'+uid, Date.now());
+  const badge=document.getElementById('notif-badge'); if(badge)badge.style.display='none';
+  const books=getData('books',[]);
+  const close="document.getElementById('notif-modal').classList.remove('active');";
+  let html='';
+  if(_replyNotifs.length){
+    html+='<div class="section-tag" style="margin-bottom:4px">Ответы вам</div>';
+    html+=_replyNotifs.slice(0,10).map(c=>{
+      const b=books.find(bk=>String(bk.id)===String(c.book_id))||{};
+      return '<div style="display:flex;align-items:center;gap:12px;padding:12px 0;border-bottom:1px solid var(--divider);cursor:pointer" onclick="'+close+'openChapterById('+Number(c.book_id)+',\''+jsq(c.chapter_id)+'\')">'+
+        '<span style="font-size:1.4rem">💬</span>'+
+        '<div style="flex:1;min-width:0"><div style="font-size:0.9rem;color:var(--ink)"><b>'+esc(c.nickname||'')+'</b>: '+esc((c.text||'').slice(0,90))+'</div>'+
+        '<div style="font-size:0.78rem;color:var(--muted)">'+esc(b.title||'')+'</div></div>'+
+        '<span style="font-size:0.75rem;color:var(--red);flex-shrink:0">→</span></div>';
+    }).join('');
+    html+='<div class="section-tag" style="margin:20px 0 4px">Новые главы</div>';
+  }
+  if(!getSubs().length) html+='<div style="font-size:0.82rem;color:var(--muted);margin-bottom:10px">Показаны все книги. Нажмите «🔔 Подписаться» на странице книги, чтобы видеть только нужные.</div>';
+  if(!_notifs.length && !_replyNotifs.length){ body.innerHTML='<div style="color:var(--muted);padding:16px;text-align:center">Нет уведомлений</div>'; return; }
+  html+=_notifs.slice(0,15).map(c=>{
+    const b=books.find(bk=>String(bk.id)===String(c.book_id))||{};
+    return '<div style="display:flex;align-items:center;gap:12px;padding:12px 0;border-bottom:1px solid var(--divider);cursor:pointer" onclick="'+close+'openChapterById('+Number(c.book_id)+',\''+jsq(c.id)+'\')">'+
+      '<span style="font-size:1.4rem">📖</span>'+
+      '<div style="flex:1"><div style="font-size:0.9rem;color:var(--ink)">'+esc(c.title||'Новая глава')+'</div><div style="font-size:0.78rem;color:var(--muted)">'+esc(b.title||'Неизвестная книга')+(c.date?' · '+esc(c.date):'')+'</div></div>'+
+      '<span style="font-size:0.75rem;color:var(--red);flex-shrink:0">→</span></div>';
+  }).join('');
+  body.innerHTML=html;
+}
+// Realtime подписка на новые главы
+let _chaptersNotifChannel = null;
+function subscribeChapterNotifs(){
+  // Realtime WebSocket отключён — зависает на этом соединении
+  // Уведомления обновляются при открытии колокольчика через loadNotifs()
+}

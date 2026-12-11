@@ -1055,7 +1055,7 @@ async function loadAccess(){
       const p=await sb.rpc('offline_entitlements');
       if(currentUser?.uid===uid&&offline.identity()?.uid===uid){
         if(!p.error&&p.data?.banned){offline.invalidate(null);return false;}
-        if(!p.error&&p.data&&p.data.banned===false&&Array.isArray(p.data.books))await offline.reconcile(uid,p.data.books);
+        if(!p.error&&p.data&&p.data.banned===false&&Array.isArray(p.data.books)&&!(currentUser.role==='admin'&&!p.data.admin))await offline.reconcile(uid,p.data.books);
       }
     }catch(e){console.warn('offline access refresh:',e);}
   }
@@ -1202,6 +1202,7 @@ async function installApp(){
   document.getElementById('install-body').innerHTML=
     '<p style="color:var(--muted);font-size:0.92rem;margin-bottom:14px">Сайт можно поставить на телефон как приложение: иконка на рабочем столе, открывается сразу, без адресной строки. Это <b>не расширение и не APK</b> — никаких разрешений, удаляется как обычная иконка.</p>'+
     oneClick+
+    '<p><a href="reader-guide.pdf" target="_blank" rel="noopener">Инструкция по приложению и библиотеке (PDF)</a></p>'+
     '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:14px">'+
       Object.keys(INSTALL_GUIDES).map(k=>'<button class="rtb-btn inst-tab" data-k="'+k+'" onclick="installTab(\''+k+'\')">'+INSTALL_GUIDES[k].name+'</button>').join('')+
     '</div><div id="install-guide"></div>';

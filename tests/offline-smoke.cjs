@@ -11,7 +11,7 @@ let serverOffline=false;
 const server=http.createServer((req,res)=>{
  if(serverOffline){res.writeHead(503,{'Cache-Control':'no-store'});res.end('Offline fixture');return;}
  const url=new URL(req.url,'http://127.0.0.1');
- if(url.pathname==='/test-online.html'){res.setHeader('content-type','text/html');res.end('<!doctype html><html><body><p>Online fixture</p><script src="/site-boot.js?v=20261211-25"></script></body></html>');return;}
+ if(url.pathname==='/test-online.html'){res.setHeader('content-type','text/html');res.end('<!doctype html><html><body><p>Online fixture</p><script src="/site-boot.js?v=20261211-26"></script></body></html>');return;}
  const file=path.resolve(root,'.'+(url.pathname==='/'?'/index.html':url.pathname));
  if(!file.startsWith(root+path.sep)||!fs.existsSync(file)||!fs.statSync(file).isFile()){res.writeHead(404);res.end();return;}
  res.setHeader('content-type',mime[path.extname(file)]||'application/octet-stream');
@@ -128,6 +128,7 @@ async function testOfflineEntitlements(){
   await page.locator('#focus').click();
   await page.getByRole('button',{name:'← Предыдущая'}).click();
   await page.locator('#text').getByText('PRIVATE FIRST').waitFor();
+  await until(page,()=>!document.getElementById('search-run').disabled);
   await page.evaluate(()=>{const p=document.querySelectorAll('#text p')[1],r=p.getBoundingClientRect(),w=document.querySelector('.page-viewport');w.scrollTop=r.top-w.getBoundingClientRect().top+w.scrollTop+r.height*.54-w.clientHeight*.25;});
   await until(page,()=>{const keys=Object.keys(localStorage).filter(k=>k.startsWith('offline-pos-v4:'));return keys.some(k=>{const p=JSON.parse(localStorage.getItem(k));return p.id==='one'&&p.para===1&&p.fraction>.45&&p.fraction<.65;});});
   await page.reload();

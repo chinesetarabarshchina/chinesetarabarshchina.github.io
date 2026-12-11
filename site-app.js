@@ -1453,7 +1453,7 @@ function onlineNoteSelection(){
 function onlineNotePaint(st){
  if(!onlineNoteValid(st))return;
  const c=onNoteEl('chapter-content');
- for(const m of c.querySelectorAll('mark[data-note-color]'))m.replaceWith(...m.childNodes);c.normalize();
+ const marks=[...c.querySelectorAll('mark[data-note-color]')];for(const m of marks)m.replaceWith(...m.childNodes);if(marks.length)c.normalize();
  for(const p of c.querySelectorAll('p[data-p]')){
   const txt=p.textContent,hash=onNoteHash(txt),rows=st.rows.filter(n=>n.paragraph===Number(p.dataset.p)&&n.text_hash===hash&&n.end_offset<=txt.length);
   if(!rows.length)continue;

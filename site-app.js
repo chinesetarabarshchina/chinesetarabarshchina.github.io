@@ -502,6 +502,7 @@ function clearStoredSession(){
   }catch(_){} });
 }
 async function logout(){
+  window.OfflineLibrary?.invalidate(null);
   closePrivateChat();
   // Закрываем все Realtime каналы перед выходом
   if(_commentsChannel){try{sb.removeChannel(_commentsChannel);}catch(_){} _commentsChannel=null;}
@@ -522,6 +523,7 @@ async function logout(){
 // Слушаем изменения сессии
 sb.auth.onAuthStateChange((event, session) => {
   _liveAccessToken=session||null;
+  if(event==='SIGNED_OUT'||session?.user?.id)window.OfflineLibrary?.invalidate(session?.user?.id||null);
   setTimeout(()=>dmAuthChanged(dmIdentity()),0);
   // ВАЖНО: никаких await к Supabase прямо в колбэке — иначе вход/выход зависают навсегда
   setTimeout(()=>{ handleAuthChange(event, session).catch(e=>console.error('auth handler:',e)); }, 0);
@@ -999,7 +1001,8 @@ async function loadAccess(){
   const {data,error}=await sb.from('book_access').select('book_id').eq('user_id',uid);
   if(!currentUser||currentUser.uid!==uid||error||!Array.isArray(data))return false;
   _cache['access']=data.map(r=>r.book_id);
-  return true;
+  try{await window.OfflineLibrary?.reconcile(uid,_cache['access']);}catch(e){console.warn('offline access refresh:',e);}
+  return !!currentUser&&currentUser.uid===uid;
 }
 async function buyBook(method){
   const pa=_pendingAccessAction; if(!pa) return;
@@ -1107,6 +1110,7 @@ function renderBookHeader(b){
     (!isAdmin&&!isBookUnlocked(b.id)&&freePreviewCount(b.id)>0&&firstLockedChapter(b.id)>=0?'<div style="margin-top:12px">'+previewPurchaseButton(b.id,firstLockedChapter(b.id),b.price?'Открыть все главы · '+Number(b.price).toLocaleString('ru-RU')+' ₽':'Открыть все главы')+'</div>':'')+
     '<div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:10px">'+continueBtn(b.id,'btn-plain filled')+(currentUser?subBtn(b.id):'')+
     (isAdmin?'<button class="btn-plain" onclick="showPage(\'admin\');initAdminPage();switchAdminTab(\'chapters\')">+ Добавить главу</button>':'')+'</div>'+
+    '<div style="margin-top:14px;display:flex;gap:8px;flex-wrap:wrap;align-items:center"><button type="button" class="btn-plain" id="offline-save-btn" onclick="saveOfflineBook('+Number(b.id)+')">↓ Сохранить офлайн</button><a class="btn-plain" href="offline.html">Офлайн-библиотека</a></div><p id="offline-save-status" role="status" aria-live="polite" style="font-size:.9rem;color:var(--muted)"></p>'+
     '<input type="text" id="chapters-search" placeholder="Поиск главы по названию или номеру…" value="'+esc(_chList.q||'')+'" oninput="chSearch(this.value)" style="width:100%;margin-top:22px;background:var(--form-bg);border:1px solid var(--divider);padding:10px 14px;font-family:\'EB Garamond\',serif;font-size:1rem;color:var(--ink);outline:none">';
 }
 // ═══ ПРИЛОЖЕНИЕ (PWA) ═══
@@ -3686,4 +3690,80 @@ onSiteDomReady(()=>{
  setInterval(()=>{if(document.hidden)return;if(dmVisible()){if(!dmState.busy){if(dmState.offset<=50)dmLoadList(true);if(dmState.thread)dmRead();}}else dmUpdateBadge(false);},15000);
  document.addEventListener('visibilitychange',()=>{if(!document.hidden){if(dmVisible()){dmLoadList(true);if(dmState.thread)dmRead();}else dmUpdateBadge();}});
 });
+
+// Offline download never passes an access code or trusts local unlock flags.
+let offlineDownloadBusy=false;
+function offlineStatus(bookId,msg){const el=document.getElementById('offline-save-status');if(el&&String(currentBookId)===String(bookId))el.textContent=msg;}
+async function offlineRpc(chId,token){
+ const ctrl=new AbortController(),timer=setTimeout(()=>ctrl.abort(),20000);
+ try{
+  const res=await fetch(SUPABASE_URL+'/rest/v1/rpc/get_chapter_text',{method:'POST',cache:'no-store',credentials:'omit',signal:ctrl.signal,headers:{apikey:SUPABASE_ANON_KEY,Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify({p_chapter_id:String(chId),p_code:null})});
+  const data=await res.json().catch(()=>null);
+  if(!res.ok){const m=String(data?.message||'');if(m.includes('rate_limited'))throw new Error('Достигнут серверный лимит. Уже сохранённые главы доступны. Продолжите загрузку через 10 минут.');if(/no_access|not_published/.test(m))throw new Error('Доступ к главе не подтверждён сервером.');throw new Error('Сервер не выдал главу. Проверьте подключение и повторите.');}
+  const row=Array.isArray(data)?data[0]:data;
+  if(!row||typeof row.text!=='string'||!row.text.trim()||row.text==='__NO_ACCESS__')throw new Error('Сервер не подтвердил доступ к главе.');
+  return row.text;
+ }finally{clearTimeout(timer);}
+}
+async function saveOfflineBook(bookId){
+ if(offlineDownloadBusy)return;
+ const L=window.OfflineLibrary;if(!L||!window.indexedDB||!crypto.subtle){_alert('Офлайн-хранилище недоступно. Откройте сайт в Safari или Chrome.');return;}
+ if(!navigator.onLine){_alert('Для сохранения новых глав нужно подключение к интернету.');return;}
+ const startUid=currentUser?.uid||null;
+ let owner=L.PUBLIC,token=SUPABASE_ANON_KEY,privateCopy=false,saved=0;
+ const guard=()=>{if((currentUser?.uid||null)!==startUid||(privateCopy&&L.identity()?.scope!==owner))throw new Error('Аккаунт изменился. Загрузка остановлена.');};
+ const btn=document.getElementById('offline-save-btn');
+ offlineDownloadBusy=true;if(btn)btn.disabled=true;
+ try{
+  offlineStatus(bookId,'Проверяем доступ…');
+  // Get the current server state rather than cached book metadata.
+  const br=await sb.from('books').select('id,title,author,access_enabled,free_chapters').eq('id',bookId).maybeSingle();
+  guard();if(br.error||!br.data)throw new Error('Не удалось проверить произведение.');
+  const book=br.data,paid=book.access_enabled===true;
+  if(paid&&startUid){
+    const u=await sb.auth.getUser();guard();
+    if(u.error||u.data?.user?.id!==startUid)throw new Error('Не удалось подтвердить аккаунт. Повторите вход с интернетом.');
+    const [access,profile]=await Promise.all([
+      sb.from('book_access').select('book_id').eq('user_id',startUid).eq('book_id',bookId).maybeSingle(),
+      sb.from('users').select('banned').eq('id',startUid).maybeSingle()
+    ]);guard();
+    if(access.error||profile.error||!profile.data||profile.data.banned)throw new Error('Не удалось подтвердить право на офлайн-чтение.');
+    if(access.data){
+      const session=await sb.auth.getSession();guard();
+      if(session.error||session.data?.session?.user?.id!==startUid||!session.data.session.access_token)throw new Error('Обновите сеанс входа.');
+      token=session.data.session.access_token;
+      owner=L.beginPrivate(startUid);privateCopy=true;guard();
+    }
+  }
+  const fresh=[];
+  for(let offset=0;offset<100000;offset+=500){
+    const q=await sb.from('chapters').select('id,title,order,publish_at').eq('book_id',bookId).order('order',{ascending:true}).order('id',{ascending:true}).range(offset,offset+499);
+    guard();if(q.error||!Array.isArray(q.data))throw new Error('Не удалось обновить оглавление.');
+    fresh.push(...q.data);if(q.data.length<500)break;
+  }
+  const published=fresh.filter(c=>!c.publish_at||Date.parse(c.publish_at)<=Date.now()).sort((a,b)=>(a.order||0)-(b.order||0)||(String(a.id)<String(b.id)?-1:String(a.id)>String(b.id)?1:0));
+  const preview=paid&&!privateCopy;
+  const n=Number(book.free_chapters);
+  const target=(preview?published.slice(0,Number.isSafeInteger(n)&&n>0?n:0):published).map((c,rank)=>({...c,rank}));
+  if(!target.length)throw new Error(preview?'Для сохранения этой книги сначала приобретите доступ и войдите в аккаунт.':'Нет опубликованных глав для сохранения.');
+  if('serviceWorker' in navigator){const reg=await navigator.serviceWorker.getRegistration();if(!reg?.active)throw new Error('Офлайн-приложение ещё не готово. Перезагрузите страницу и повторите.');}
+  else throw new Error('Этот браузер не поддерживает офлайн-приложение.');
+  await L.persist();guard();
+  const existing=new Set((await L.chapters(owner,String(bookId))).map(c=>c.id));
+  const missing=target.filter(c=>!existing.has(String(c.id)));
+  saved=target.length-missing.length;
+  if(!missing.length){if(privateCopy){const refreshed=await loadAccess();if(!refreshed)throw new Error('Не удалось обновить срок доступа.');}offlineStatus(bookId,'Все '+target.length+' глав уже сохранены. Откройте офлайн-библиотеку.');return;}
+  // Existing rate limits stay intact: do not parallelize or retry access/rate errors.
+  for(const c of missing){
+    guard();offlineStatus(bookId,'Сохранено '+saved+' из '+target.length+' глав…');
+    let plain=await offlineRpc(c.id,token);guard();
+    if(privateCopy){const wm=wmEncode(String(startUid).replace(/-/g,''));plain=plain.split('\n\n').map((p,i)=>i%4===0?p+wm:p).join('\n\n');}
+    await L.save(owner,{id:bookId,title:book.title,author:book.author,total:target.length,preview},c,plain);guard();saved++;
+  }
+  offlineStatus(bookId,'Готово: '+saved+' глав. Теперь можно читать без интернета.');
+ }catch(e){const msg=e?.message||'Ошибка загрузки';offlineStatus(bookId,(saved?'Сохранено '+saved+' гл. · ':'')+msg);if(!document.getElementById('offline-save-status')||String(currentBookId)!==String(bookId))_alert(msg);}
+ finally{offlineDownloadBusy=false;if(btn)btn.disabled=false;const now=document.getElementById('offline-save-btn');if(now)now.disabled=false;}
+}
+window.addEventListener('online',()=>{if(currentUser)loadAccess().catch(()=>{});});
+
 window.__siteAppReady=true;

@@ -195,6 +195,7 @@ function translatorCredit(b,compact=false){
 }
 function showLoadError(err){
   const el=document.getElementById('global-err'); if(!el) return;
+  if(/permission denied for table chapters/i.test(String(err))){el.replaceChildren();const msg=document.createElement('span');msg.textContent='Не удалось обновить оглавление. Возможно, браузер использует старую версию сайта. ';const retry=document.createElement('button');retry.type='button';retry.textContent='Обновить приложение';retry.onclick=async()=>{try{const reg=await navigator.serviceWorker?.getRegistration();await reg?.update();}catch(_){}const url=new URL(location.href);url.searchParams.set('refresh',String(Date.now()));location.replace(url.href);};el.append(msg,retry);el.style.display='block';return;}
   el.innerHTML='Не удалось обновить часть данных. '+esc(err)+' <button onclick="loadSiteData()" style="margin-left:8px;background:#f5ead6;color:#8b1a1a;border:none;padding:4px 12px;cursor:pointer;font-family:inherit">Повторить</button> <span style="display:block;font-size:.83em;margin-top:5px">Если вы открыли сайт в Telegram, используйте меню ⋮ → «Открыть в браузере». Сохранённые данные могут быть неактуальны.</span>';
   el.style.display='block';
 }

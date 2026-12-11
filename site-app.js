@@ -1052,10 +1052,10 @@ async function loadAccess(){
   const offline=window.OfflineLibrary;
   if(offline?.identity()?.uid===uid){
     try{
-      const p=await sb.from('users').select('banned').eq('id',uid).maybeSingle();
+      const p=await sb.rpc('offline_entitlements');
       if(currentUser?.uid===uid&&offline.identity()?.uid===uid){
         if(!p.error&&p.data?.banned){offline.invalidate(null);return false;}
-        if(!p.error&&p.data&&p.data.banned===false)await offline.reconcile(uid,data.map(r=>r.book_id));
+        if(!p.error&&p.data&&p.data.banned===false&&Array.isArray(p.data.books))await offline.reconcile(uid,p.data.books);
       }
     }catch(e){console.warn('offline access refresh:',e);}
   }
@@ -3808,12 +3808,11 @@ async function saveOfflineBook(bookId){
   if(paid&&startUid){
     const u=await sb.auth.getUser();guard();
     if(u.error||u.data?.user?.id!==startUid)throw new Error('Не удалось подтвердить аккаунт. Повторите вход с интернетом.');
-    const [access,profile]=await Promise.all([
-      sb.from('book_access').select('book_id').eq('user_id',startUid).eq('book_id',bookId).maybeSingle(),
-      sb.from('users').select('banned').eq('id',startUid).maybeSingle()
-    ]);guard();
-    if(access.error||profile.error||!profile.data||profile.data.banned)throw new Error('Не удалось подтвердить право на офлайн-чтение.');
-    if(access.data){
+    const entitlement=await sb.rpc('offline_entitlements');guard();
+    const rights=entitlement.data;
+    if(entitlement.error||!rights||rights.banned||!Array.isArray(rights.books))throw new Error('Не удалось подтвердить право на офлайн-чтение. Повторите вход с интернетом.');
+    if(currentUser?.role==='admin'&&!rights.admin&&!rights.books.some(id=>String(id)===String(bookId)))throw new Error('Подтвердите двухфакторную авторизацию администратора.');
+    if(rights.books.some(id=>String(id)===String(bookId))){
       const session=await sb.auth.getSession();guard();
       if(session.error||session.data?.session?.user?.id!==startUid||!session.data.session.access_token)throw new Error('Обновите сеанс входа.');
       token=session.data.session.access_token;
@@ -3831,13 +3830,14 @@ async function saveOfflineBook(bookId){
   const n=Number(book.free_chapters);
   const target=(preview?published.slice(0,Number.isSafeInteger(n)&&n>0?n:0):published).map((c,rank)=>({...c,rank}));
   if(!target.length)throw new Error(preview?'Для сохранения этой книги сначала приобретите доступ и войдите в аккаунт.':'Нет опубликованных глав для сохранения.');
-  if('serviceWorker' in navigator){const reg=await navigator.serviceWorker.getRegistration();if(!reg?.active||!('caches' in window)||!(await caches.match('/offline.html'))||!(await caches.match('/offline-store.js?v=5'))||!(await caches.match('/offline-reader.js?v=5'))||!(await caches.match('/offline-reader.css?v=5')))throw new Error('Офлайн-приложение ещё не готово. Перезагрузите страницу и повторите.');}
+  if('serviceWorker' in navigator){const reg=await navigator.serviceWorker.getRegistration();if(!reg?.active||!('caches' in window)||!(await caches.match('/offline.html'))||!(await caches.match('/offline-store.js?v=6'))||!(await caches.match('/offline-reader.js?v=6'))||!(await caches.match('/offline-reader.css?v=6')))throw new Error('Офлайн-приложение ещё не готово. Перезагрузите страницу и повторите.');}
   else throw new Error('Этот браузер не поддерживает офлайн-приложение.');
   await L.persist();guard();
   const existing=new Set((await L.chapters(owner,String(bookId))).map(c=>c.id));
+  if(privateCopy){offlineStatus(bookId,'Подтверждён полный доступ. Подготавливаем '+target.length+' глав…');}
   const missing=target.filter(c=>!existing.has(String(c.id)));
   saved=target.length-missing.length;
-  if(!missing.length){if(privateCopy){const refreshed=await loadAccess();if(!refreshed)throw new Error('Не удалось обновить срок доступа.');}if(startUid&&currentUser?.uid===startUid){const p=getRP()['pos_'+bookId];if(p)await L.importPosition(owner,String(bookId),p);}offlineStatus(bookId,'Все '+target.length+' глав уже сохранены. Откройте офлайн-библиотеку.');return;}
+  if(!missing.length){if(privateCopy){const rights=await sb.rpc('offline_entitlements');guard();if(rights.error||rights.data?.banned||!rights.data?.books?.some(id=>String(id)===String(bookId)))throw new Error('Не удалось обновить срок доступа.');await L.reconcile(startUid,rights.data.books);guard();}if(startUid&&currentUser?.uid===startUid){const p=getRP()['pos_'+bookId];if(p)await L.importPosition(owner,String(bookId),p);}offlineStatus(bookId,'Все '+target.length+' глав уже сохранены. Откройте офлайн-библиотеку.');return;}
   // Paid offline RPC has separate owner-only quotas and server-side watermark; do not parallelize or retry access/rate errors.
   for(const c of missing){
     guard();offlineStatus(bookId,'Сохранено '+saved+' из '+target.length+' глав…');
@@ -3846,6 +3846,7 @@ async function saveOfflineBook(bookId){
     await L.save(owner,{id:bookId,title:book.title,author:book.author,total:target.length,preview},c,plain,image);guard();saved++;
   }
   if(startUid&&currentUser?.uid===startUid){const p=getRP()['pos_'+bookId];if(p)await L.importPosition(owner,String(bookId),p);}
+  if(privateCopy&&saved===target.length){try{const previews=(await L.list()).filter(b=>b.owner===L.PUBLIC&&b.id===String(bookId)&&b.preview);if(previews.length){const p=await L.position(L.PUBLIC,String(bookId));if(p)await L.importPosition(owner,String(bookId),{ch:p.id,p:p.para||0,f:p.fraction||0,t:p.at});await L.remove(L.PUBLIC,String(bookId));}}catch(e){console.warn('preview cleanup:',e);}}
   offlineStatus(bookId,'Готово: '+saved+' глав. Теперь можно читать без интернета.'+(imagesMissed?' Не удалось сохранить иллюстрации: '+imagesMissed+'.':''));
  }catch(e){const msg=e?.message||'Ошибка загрузки';offlineStatus(bookId,(saved?'Сохранено '+saved+' гл. · ':'')+msg);if(!document.getElementById('offline-save-status')||String(currentBookId)!==String(bookId))_alert(msg);}
  finally{offlineDownloadBusy=false;if(btn)btn.disabled=false;const now=document.getElementById('offline-save-btn');if(now)now.disabled=false;}

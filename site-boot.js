@@ -19,6 +19,20 @@
       document.head.appendChild(script);
     });
   };
+  let switching=false;
+  async function switchOffline(){
+    if(switching||navigator.onLine!==false||location.pathname.endsWith('/offline.html'))return;
+    if(/access_token|refresh_token|type=recovery/.test(location.hash)||document.getElementById('page-admin')?.classList.contains('active'))return;
+    switching=true;
+    try{
+      if(!('caches' in window)||!(await caches.match('/offline.html'))){switching=false;return;}
+      if(typeof window.prepareOfflineTransition==='function')await Promise.race([window.prepareOfflineTransition(),new Promise(r=>setTimeout(r,700))]);
+      if(navigator.onLine===false)location.replace('/offline.html');else switching=false;
+    }catch(_){switching=false;}
+  }
+  window.addEventListener('offline',switchOffline);
+  window.addEventListener('pageshow',switchOffline);
+  document.addEventListener('visibilitychange',()=>{if(!document.hidden)switchOffline();});
   function reveal(){
     const loading=document.getElementById('loading-screen');if(loading)loading.remove();
     document.querySelectorAll('.fade-in').forEach(el=>el.classList.add('visible'));
@@ -55,14 +69,14 @@
     const works=document.getElementById('works-grid');if(works)works.scrollIntoView({block:'start'});
   }
   async function start(){
-    if(navigator.onLine===false&&!location.hash.includes('access_token')){try{if('caches' in window&&await caches.match('/offline.html')){location.replace('/offline.html');return;}}catch(_){}}
+    if(navigator.onLine===false){await switchOffline();if(switching)return;}
     try{
       // Telegram's optional Mini App bridge is not needed in an ordinary in-app browser.
       if(/tgWebAppData|tgWebAppVersion/.test(location.hash+location.search)||window.TelegramWebviewProxy){
         window.loadSiteDependency('https://telegram.org/js/telegram-web-app.js',()=>window.Telegram?.WebApp,3500).catch(()=>{});
       }
       await window.loadSiteDependency('vendor/supabase-2.49.4.js',()=>window.supabase?.createClient,9000);
-      await window.loadSiteDependency('site-app.js?v=20261211-14',()=>window.__siteAppReady===true,10000);
+      await window.loadSiteDependency('site-app.js?v=20261211-15',()=>window.__siteAppReady===true,10000);
     }catch(e){console.warn('Site startup failed:',e?.message);await fallback();}
   }
   if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',start,{once:true});else start();

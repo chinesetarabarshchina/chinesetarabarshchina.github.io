@@ -38,8 +38,9 @@ function attach(text,{onChange=()=>{},onEdge=()=>{}}={}){
  function mode(on,a){muted=true;enabled=!!on;wrap.classList.toggle('is-paged',enabled);bar.hidden=!enabled;if(enabled){lastWidth=width();restore(a?.para,a?.fraction);draw();}else{wrap.scrollLeft=0;page=0;}muted=false;}
  prev.onclick=()=>step(-1);next.onclick=()=>step(1);range.oninput=()=>show(Number(range.value)-1);
  wrap.addEventListener('touchstart',e=>{if(enabled&&e.touches.length===1){const t=e.touches[0];gesture={x:t.clientX,y:t.clientY};}else gesture=null;},{passive:true});
- wrap.addEventListener('touchend',e=>{if(!enabled||!gesture)return;const g=gesture;gesture=null;const t=e.changedTouches[0];if(!t)return;const dx=t.clientX-g.x,dy=t.clientY-g.y;if(Math.abs(dx)>45&&Math.abs(dx)>Math.abs(dy)*1.25)step(dx<0?1:-1);},{passive:true});
+ wrap.addEventListener('touchend',e=>{if(!enabled||!gesture)return;const g=gesture;gesture=null;const t=e.changedTouches[0];if(!t)return;const dx=t.clientX-g.x,dy=t.clientY-g.y;if(Math.abs(dx)>45&&Math.abs(dx)>Math.abs(dy)*1.25){step(dx<0?1:-1);return;}if(Math.abs(dx)<12&&Math.abs(dy)<12){const r=wrap.getBoundingClientRect(),x=(t.clientX-r.left)/r.width;if(x<.23)step(-1);else if(x>.77)step(1);}},{passive:true});
  wrap.addEventListener('touchcancel',()=>{gesture=null;},{passive:true});
+ wrap.addEventListener('pointerup',e=>{if(!enabled||e.pointerType!=='mouse'||e.button!==0||window.getSelection()?.toString())return;const r=wrap.getBoundingClientRect(),x=(e.clientX-r.left)/r.width;if(x<.23)step(-1);else if(x>.77)step(1);});
  wrap.addEventListener('keydown',e=>{if(!enabled||!['ArrowLeft','ArrowRight','PageUp','PageDown'].includes(e.key))return;e.preventDefault();step(['ArrowLeft','PageUp'].includes(e.key)?-1:1);});
  wrap.tabIndex=0;wrap.setAttribute('aria-label','Текст главы');
  window.addEventListener('resize',()=>{if(!enabled)return;const a=anchor();clearTimeout(resizeTimer);resizeTimer=setTimeout(()=>{if(!enabled)return;lastWidth=width();restore(a.para,a.fraction);draw();},100);});

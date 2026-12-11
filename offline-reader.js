@@ -14,7 +14,7 @@ async function go(i){if(changing||opening||!active||i<0||i>=items.length)return;
 $('back').onclick=async()=>{await saveCurrent();try{history.replaceState(null,'','/offline.html');}catch(_){}await refresh();};$('prev').onclick=()=>go(idx-1);$('next').onclick=()=>go(idx+1);$('selector').onchange=e=>go(items.findIndex(c=>c.id===e.target.value));
 function pref(k,d){try{return localStorage.getItem(k)||d;}catch(_){return d;}}
 function setPref(k,v){try{localStorage.setItem(k,v);}catch(_){}}
-const defaults={size:20,line:1.75,margin:20,paragraph:1,family:'serif',alignment:'left',theme:'sepia',width:'780',mode:'vertical',weight:400};
+const defaults={size:20,line:1.75,margin:20,paragraph:1,family:'serif',alignment:'left',theme:'sepia',width:'780',mode:'vertical',weight:400,brightness:100};
 const families={serif:'Georgia,"Times New Roman",serif',sans:'Arial,Helvetica,sans-serif',system:'system-ui,Roboto,sans-serif',times:'"Times New Roman",serif',verdana:'Verdana,sans-serif',mono:'monospace'};
 const clamp=(v,d,min,max)=>Number.isFinite(Number(v))?Math.max(min,Math.min(max,Number(v))):d;
 let settings={...defaults};try{Object.assign(settings,JSON.parse(pref('offline-reader-settings-v3','{}')));}catch(_){}
@@ -22,20 +22,20 @@ function applySettings(preserve=false){
  const anchor=preserve&&active?readAnchor():null;
  settings.size=clamp(settings.size,20,12,74);settings.line=clamp(settings.line,1.75,1,2.6);settings.margin=clamp(settings.margin,20,0,48);settings.paragraph=clamp(settings.paragraph,1,.4,1.6);
  if(!Object.prototype.hasOwnProperty.call(families,settings.family))settings.family='serif';
- settings.weight=clamp(settings.weight,400,400,700);if(!['vertical','horizontal'].includes(settings.mode))settings.mode='vertical';
+ settings.weight=clamp(settings.weight,400,400,700);settings.brightness=clamp(settings.brightness,100,50,100);if(!['vertical','horizontal'].includes(settings.mode))settings.mode='vertical';
  if(!['left','justify','right'].includes(settings.alignment))settings.alignment='left';
  if(!['light','sepia','dark','black'].includes(settings.theme))settings.theme='sepia';
  if(!['640','780','1000'].includes(String(settings.width)))settings.width='780';
  const root=document.documentElement;
- for(const [k,v] of Object.entries({'--reading-size':settings.size+'px','--reading-line':settings.line,'--reading-margin':settings.margin+'px','--reading-paragraph':settings.paragraph+'em','--reading-family':families[settings.family],'--reading-align':settings.alignment,'--reading-width':settings.width+'px','--reading-weight':settings.weight}))root.style.setProperty(k,v);
+ for(const [k,v] of Object.entries({'--reading-size':settings.size+'px','--reading-line':settings.line,'--reading-margin':settings.margin+'px','--reading-paragraph':settings.paragraph+'em','--reading-family':families[settings.family],'--reading-align':settings.alignment,'--reading-width':settings.width+'px','--reading-weight':settings.weight,'--reading-brightness':settings.brightness/100}))root.style.setProperty(k,v);
  root.dataset.theme=settings.theme;
- for(const k of ['line','margin','paragraph','family','alignment','theme','width','mode','weight'])$(k).value=String(settings[k]);
- $('weight-label').textContent=String(settings.weight);$('size-label').textContent=settings.size+' px';$('line-label').textContent=String(settings.line);$('margin-label').textContent=settings.margin+' px';
+ for(const k of ['line','margin','paragraph','family','alignment','theme','width','mode','weight','brightness'])$(k).value=String(settings[k]);
+ $('brightness-label').textContent=settings.brightness+'%';$('weight-label').textContent=String(settings.weight);$('size-label').textContent=settings.size+' px';$('line-label').textContent=String(settings.line);$('margin-label').textContent=settings.margin+' px';
  setPref('offline-reader-settings-v3',JSON.stringify(settings));
  if(anchor!==null){pager.mode(settings.mode==='horizontal',anchor);restoreAnchor(anchor.para,anchor.fraction,0);updateProgress();saveCurrent();}
 }
 $('small').onclick=()=>{settings.size--;applySettings(true);};$('large').onclick=()=>{settings.size++;applySettings(true);};
-for(const k of ['line','margin','paragraph','family','alignment','theme','width','mode','weight'])$(k).addEventListener('change',()=>{settings[k]=['line','margin','paragraph','weight'].includes(k)?Number($(k).value):$(k).value;applySettings(true);});
+for(const k of ['line','margin','paragraph','family','alignment','theme','width','mode','weight','brightness'])$(k).addEventListener('change',()=>{settings[k]=['line','margin','paragraph','weight','brightness'].includes(k)?Number($(k).value):$(k).value;applySettings(true);});
 $('reset-settings').onclick=()=>{settings={...defaults};applySettings(true);};
 $('settings-toggle').onclick=()=>{const p=$('settings');p.hidden=!p.hidden;$('settings-toggle').setAttribute('aria-expanded',String(!p.hidden));};
 $('focus').onclick=()=>{const a=active?readAnchor():null;const on=document.documentElement.classList.toggle('focus-reading');$('focus').setAttribute('aria-pressed',String(on));$('focus').textContent=on?'Вернуть меню':'На весь экран';if(a){restoreAnchor(a.para,a.fraction,0);saveCurrent();}};

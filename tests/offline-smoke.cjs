@@ -123,6 +123,29 @@ async function testOfflineEntitlements(){
   await page.locator('#settings-toggle').click();await page.locator('#mode').selectOption('vertical');
   assert.equal(await page.locator('.page-viewport').evaluate(el=>el.classList.contains('is-paged')),false);
   console.log('PASS: horizontal pagination, page slider, arrows, font weight, offline reopen and vertical switch');
+  await page.evaluate(()=>{const p=document.querySelector('#text p'),r=document.createRange();r.setStart(p.firstChild,0);r.setEnd(p.firstChild,7);const sel=window.getSelection();sel.removeAllRanges();sel.addRange(r);});
+  await page.locator('#save-mark').click();
+  assert.equal(await page.locator('#text mark').textContent(),'PRIVATE');
+  const stored=await page.evaluate(()=>Object.keys(localStorage).filter(k=>k.startsWith('reader-marks-v1:')).map(k=>localStorage.getItem(k)).join(''));
+  assert.ok(!stored.includes('PRIVATE'));
+  await page.reload();await page.locator('#text mark').waitFor();
+  await page.locator('#quotes-toggle').click();await page.locator('#quote-list .quote-row').waitFor();assert.equal(await page.locator('#quote-list .quote-row p').textContent(),'PRIVATE');
+  await page.locator('#quote-list .quote-row').getByRole('button',{name:'Удалить'}).click();assert.equal(await page.locator('#text mark').count(),0);
+  await page.locator('#quotes-toggle').click();
+  await page.locator('#settings-toggle').click();await page.locator('#mode').selectOption('horizontal');
+  const currentPages=Number(await page.locator('.page-controls input').getAttribute('max'));
+  await page.locator('#count-pages').click();await until(page,()=>/стр\. \d+ из \d+/.test(document.getElementById('book-progress').textContent));
+  const total=Number((await page.locator('#book-progress').textContent()).match(/из (\d+)$/)[1]);assert.ok(total>currentPages);
+  const fontPath=['/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf','/usr/share/fonts/truetype/liberation2/LiberationSans-Regular.ttf','/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf'].find(p=>fs.existsSync(p));
+  assert.ok(fontPath,'CI font fixture missing');
+  await page.locator('#font-file').setInputFiles(fontPath);await until(page,()=>document.getElementById('family').value.startsWith('local-font-'));
+  const fontId=await page.locator('#family').inputValue();
+  await page.reload();await page.locator('#text').getByText('PRIVATE FIRST').waitFor();await until(page,()=>document.fonts.check('16px "'+document.getElementById('family').value+'"')&&document.getElementById('family').value.startsWith('local-font-'));
+  assert.equal(await page.locator('#family').inputValue(),fontId);
+  await page.locator('#settings-toggle').click();await page.locator('#font-remove').click();await until(page,()=>document.getElementById('family').value==='serif');
+  await page.locator('#mode').selectOption('vertical');
+  console.log('PASS: local highlights persist, no plaintext snippets in localStorage, book page calculation and font import/reopen/removal');
+
 
 
   console.log('PASS: cold offline navigation, resume chapter, previous chapter');

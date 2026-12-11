@@ -53,5 +53,6 @@ setInterval(verifyIdentity,30000);
 ['copy','cut','contextmenu','dragstart','selectstart'].forEach(ev=>document.addEventListener(ev,e=>{if(e.target.closest?.('#text.protected'))e.preventDefault();}));
 window.addEventListener('online',()=>{$('connection').textContent='Интернет доступен · откройте сайт для синхронизации';});
 window.addEventListener('offline',()=>{$('connection').textContent='Без интернета';});
-$('connection').textContent=navigator.onLine?'Локальная библиотека':'Без интернета';refresh();
+$('connection').textContent=navigator.onLine?'Локальная библиотека':'Без интернета';
+(async()=>{await refresh();try{const raw=sessionStorage.getItem('offline-handoff-v3');sessionStorage.removeItem('offline-handoff-v3');if(!raw)return;const h=JSON.parse(raw);if(h.uid!==L.sessionUid())return;const b=(await L.list()).find(b=>b.id===h.book&&b.owner===h.owner&&(!b.expires||b.expires>Date.now()));if(b)await openBook(b);}catch(_){} })();
 })();

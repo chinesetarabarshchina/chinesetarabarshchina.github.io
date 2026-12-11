@@ -19,7 +19,7 @@ function requireOwner(owner){if(!allowed(owner))throw new Error('Аккаунт 
 async function get(store,key){const d=await db();return req(d.transaction(store).objectStore(store).get(key));}
 async function all(store){const d=await db();return req(d.transaction(store).objectStore(store).getAll());}
 async function write(store,value,key){const d=await db();if(value?.owner){if(store==='positions'){if(!positionAllowed(value.owner))throw new Error('Аккаунт изменился');}else requireOwner(value.owner);}const t=d.transaction(store,'readwrite'),p=done(t);if(key===undefined)t.objectStore(store).put(value);else t.objectStore(store).put(value,key);await p;}
-async function purgeScope(scope){if(!scope||scope===PUBLIC)return;const d=await db(),t=d.transaction(['books','chapters','positions','keys'],'readwrite'),p=done(t);for(const n of ['books','chapters','positions']){const r=t.objectStore(n).openCursor();r.onsuccess=()=>{const c=r.result;if(c){if(c.value.owner===scope)c.delete();c.continue();}};}t.objectStore('keys').delete(scope);await p;}
+async function purgeScope(scope){if(!scope||scope===PUBLIC)return;const d=await db(),t=d.transaction(['books','chapters','positions','keys'],'readwrite'),p=done(t);for(const n of ['books','chapters','positions']){const r=t.objectStore(n).openCursor();r.onsuccess=()=>{const c=r.result;if(c){if(c.value.owner===scope)c.delete();c.continue();}};}const ks=t.objectStore('keys');ks.delete(scope);const ar=ks.openCursor(IDBKeyRange.bound(['annotation',scope],['annotation',scope,[]]));ar.onsuccess=()=>{const c=ar.result;if(c){c.delete();c.continue();}};await p;}
 function invalidate(uid){const m=readMark();if(!m||m.uid===uid)return;try{localStorage.removeItem(MARK);const prefix='offline-pos-v4:'+encodeURIComponent(m.scope)+':';for(let i=localStorage.length-1;i>=0;i--){const k=localStorage.key(i);if(k?.startsWith(prefix))localStorage.removeItem(k);}}catch(_){}purgeScope(m.scope).catch(console.warn);}
 function beginPrivate(uid){if(!uid||sessionUid()!==uid)throw new Error('Войдите в аккаунт в обычном браузере.');invalidate(uid);let m=identity();if(!m){m={uid,scope:'private:'+crypto.randomUUID()};localStorage.setItem(MARK,JSON.stringify(m));if(identity()?.scope!==m.scope)throw new Error('Браузер не сохраняет сеанс.');}return m.scope;}
 async function keyFor(owner,create){requireOwner(owner);let k=await get('keys',owner);if(k||!create)return k;const candidate=await crypto.subtle.generateKey({name:'AES-GCM',length:256},false,['encrypt','decrypt']);const d=await db();requireOwner(owner);const t=d.transaction('keys','readwrite'),p=done(t),s=t.objectStore('keys');const r=s.get(owner);r.onsuccess=()=>{if(!r.result)s.add(candidate,owner);};await p;requireOwner(owner);return get('keys',owner);}
@@ -45,6 +45,43 @@ async function position(owner,book){requireOwner(owner);const key=positionOwner(
 async function setPosition(owner,book,id,scroll,para=0,fraction=0){requireOwner(owner);const uid=sessionUid(),p={owner:positionOwner(owner),book:String(book),id:String(id),scroll:Math.max(0,Number(scroll)||0),para:Math.max(0,Math.floor(Number(para)||0)),fraction:Math.max(0,Math.min(.99,Number(fraction)||0)),at:Date.now(),uid:uid||null};journalWrite(p);await write('positions',p);}
 async function pendingPositions(uid){if(!uid||sessionUid()!==uid)return [];const result=new Map((await all('positions')).filter(p=>p.uid===uid&&positionAllowed(p.owner)).map(p=>[journalKey(p.owner,p.book),p]));for(const b of await list()){const key=positionOwner(b.owner),p=journalRead(key,b.id);if(p?.uid===uid&&(!result.has(journalKey(key,b.id))||p.at>=result.get(journalKey(key,b.id)).at))result.set(journalKey(key,b.id),p);}return sessionUid()===uid?[...result.values()]:[];}
 async function importPosition(owner,book,p){if(!p||!p.ch||!Number.isFinite(Number(p.t)))return;requireOwner(owner);const d=await db();requireOwner(owner);const key=positionOwner(owner),t=d.transaction('positions','readwrite'),finished=done(t),st=t.objectStore('positions'),r=st.get([key,String(book)]);r.onsuccess=()=>{const j=journalRead(key,book);if(positionAllowed(key)&&(!r.result||Number(r.result.at)<Number(p.t))&&(!j||j.at<Number(p.t))){const value={owner:key,book:String(book),id:String(p.ch),scroll:0,para:Math.max(0,Math.floor(Number(p.p)||0)),fraction:Math.max(0,Math.min(.99,Number(p.f)||0)),at:Number(p.t),uid:sessionUid()};st.put(value);journalWrite(value);}};await finished;}
+// Annotations: separate entries, no copies of book text. Private notes are encrypted.
+// Existing database schema stays unchanged; no Supabase storage or network calls.
+function annotationOwner(owner){requireOwner(owner);return owner===PUBLIC?positionOwner(PUBLIC):owner;}
+async function annotationScope(owner,book){
+ const scope=annotationOwner(owner),b=await get('books',[owner,String(book)]);
+ if(!b||(owner!==PUBLIC&&b.expires<=Date.now())||annotationOwner(owner)!==scope)throw new Error('Доступ к книге не подтверждён.');
+ return scope;
+}
+async function keyEntries(prefix){const d=await db(),t=d.transaction('keys'),st=t.objectStore('keys'),range=IDBKeyRange.bound(prefix,[...prefix,[]]);return req(st.getAll(range));}
+function validateAnnotation(a){
+ if(!a||typeof a.id!=='string'||!/^[a-zA-Z0-9-]{1,80}$/.test(a.id)||typeof a.chapter!=='string'||a.chapter.length>200||!Array.isArray(a.ranges)||!a.ranges.length||a.ranges.length>30||!['gold','rose','mint','blue'].includes(a.color)||typeof a.note!=='string'||a.note.length>1000)return false;
+ return a.ranges.every(r=>Number.isSafeInteger(r.p)&&r.p>=0&&r.p<=1000000&&Number.isSafeInteger(r.start)&&Number.isSafeInteger(r.end)&&r.start>=0&&r.end>r.start&&r.end-r.start<=10000&&typeof r.hash==='string'&&/^[0-9a-f]{1,8}$/.test(r.hash));
+}
+async function annotations(owner,book){
+ book=String(book);const scope=await annotationScope(owner,book);
+ const rows=await keyEntries(['annotation',scope,book]),out=[];
+ const key=owner===PUBLIC?null:await keyFor(owner,false);
+ for(const r of rows){try{let a=r.data;if(owner!==PUBLIC){if(!key||!r.cipher)continue;const raw=await crypto.subtle.decrypt({name:'AES-GCM',iv:r.iv,additionalData:aad(scope,'annotation:'+book,r.id)},key,r.cipher);a=JSON.parse(dec.decode(raw));}if(validateAnnotation(a))out.push(a);}catch(_){}}
+ if(await annotationScope(owner,book)!==scope)throw new Error('Аккаунт изменился');
+ return out.sort((a,b)=>a.at-b.at);
+}
+async function saveAnnotation(owner,book,a){
+ book=String(book);if(!validateAnnotation(a))throw new Error('Некорректное выделение');
+ const scope=await annotationScope(owner,book),entry={id:a.id};
+ const record={id:a.id,chapter:a.chapter,ranges:a.ranges.map(r=>({p:r.p,start:r.start,end:r.end,hash:r.hash})),color:a.color,note:a.note,at:Number(a.at)||Date.now()};
+ if(owner===PUBLIC)entry.data=record;
+ else{const k=await keyFor(owner,false);if(!k)throw new Error('Ключ недоступен');entry.iv=crypto.getRandomValues(new Uint8Array(12));entry.cipher=await crypto.subtle.encrypt({name:'AES-GCM',iv:entry.iv,additionalData:aad(scope,'annotation:'+book,a.id)},k,enc.encode(JSON.stringify(record)));}
+ if(await annotationScope(owner,book)!==scope)throw new Error('Аккаунт изменился');
+ const d=await db();if(annotationOwner(owner)!==scope)throw new Error('Аккаунт изменился');const t=d.transaction('keys','readwrite'),finished=done(t);t.objectStore('keys').put(entry,['annotation',scope,book,a.id]);await finished;
+}
+async function deleteAnnotation(owner,book,id){
+ const scope=await annotationScope(owner,String(book)),d=await db();if(annotationOwner(owner)!==scope)throw new Error('Аккаунт изменился');const t=d.transaction('keys','readwrite'),finished=done(t);t.objectStore('keys').delete(['annotation',scope,String(book),String(id)]);await finished;
+}
+async function storedFonts(){return keyEntries(['reader-font']);}
+async function saveFont(record){if(!record||!/^font-[a-zA-Z0-9-]{1,80}$/.test(record.id)||typeof record.label!=='string'||record.label.length>90||!(record.bytes instanceof ArrayBuffer)||record.bytes.byteLength>5000000)throw new Error('Некорректный файл шрифта');const d=await db(),t=d.transaction('keys','readwrite'),finished=done(t);t.objectStore('keys').put(record,['reader-font',record.id]);await finished;}
+async function deleteFont(id){const d=await db(),t=d.transaction('keys','readwrite'),finished=done(t);t.objectStore('keys').delete(['reader-font',String(id)]);await finished;}
+
 async function persist(){try{return await navigator.storage?.persist?.();}catch(_){return false;}}
-window.OfflineLibrary=Object.freeze({PUBLIC,identity,sessionUid,invalidate,beginPrivate,save,list,chapters,read,remove,reconcile,position,setPosition,pendingPositions,importPosition,safeImage,persist,MARK,AUTH});
+window.OfflineLibrary=Object.freeze({PUBLIC,identity,sessionUid,invalidate,beginPrivate,save,list,chapters,read,remove,reconcile,position,setPosition,pendingPositions,importPosition,safeImage,annotations,saveAnnotation,deleteAnnotation,storedFonts,saveFont,deleteFont,persist,MARK,AUTH});
 })();

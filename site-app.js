@@ -3831,7 +3831,7 @@ async function saveOfflineBook(bookId){
   const n=Number(book.free_chapters);
   const target=(preview?published.slice(0,Number.isSafeInteger(n)&&n>0?n:0):published).map((c,rank)=>({...c,rank}));
   if(!target.length)throw new Error(preview?'Для сохранения этой книги сначала приобретите доступ и войдите в аккаунт.':'Нет опубликованных глав для сохранения.');
-  if('serviceWorker' in navigator){const reg=await navigator.serviceWorker.getRegistration();if(!reg?.active||!('caches' in window)||!(await caches.match('/offline.html'))||!(await caches.match('/offline-store.js?v=6'))||!(await caches.match('/offline-reader.js?v=6'))||!(await caches.match('/offline-reader.css?v=6')))throw new Error('Офлайн-приложение ещё не готово. Перезагрузите страницу и повторите.');}
+  if('serviceWorker' in navigator){const reg=await navigator.serviceWorker.getRegistration();if(!reg?.active||!('caches' in window)||!(await caches.match('/offline.html'))||!(await caches.match('/offline-store.js?v=7'))||!(await caches.match('/offline-reader.js?v=7'))||!(await caches.match('/offline-reader.css?v=7')))throw new Error('Офлайн-приложение ещё не готово. Перезагрузите страницу и повторите.');}
   else throw new Error('Этот браузер не поддерживает офлайн-приложение.');
   await L.persist();guard();
   const existing=new Set((await L.chapters(owner,String(bookId))).map(c=>c.id));

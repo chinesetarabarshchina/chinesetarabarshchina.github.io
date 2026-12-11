@@ -2161,7 +2161,7 @@
 </div>
 
 <!-- Supabase SDK -->
-<script src="site-boot.js?v=20261211-11" defer></script>
+<script src="site-boot.js?v=20261211-12" defer></script>
 
 <!-- ══════════════ TYPO MODAL ══════════════ -->
 <div class="modal-overlay" id="typo-modal" onclick="if(event.target===this)closeTypoModal()">
@@ -2202,6 +2202,10 @@
     <button class="modal-close" onclick="document.getElementById('notif-modal').classList.remove('active')">✕</button>
     <div class="section-tag">Обновления</div>
     <h2 style="font-size:1.5rem;margin-bottom:20px">Уведомления</h2>
+    <div class="section-tag" style="margin-bottom:4px">Личные сообщения</div>
+    <button type="button" class="btn-plain" onclick="openMessagesFromNotifications()" style="display:flex;align-items:center;gap:10px;width:100%;text-align:left;margin-bottom:12px">
+      <span aria-hidden="true">💬</span><span id="notif-dm-label" style="flex:1">Открыть личные сообщения</span><span aria-hidden="true">→</span>
+    </button>
     <div id="notif-body"></div>
   </div>
 </div>

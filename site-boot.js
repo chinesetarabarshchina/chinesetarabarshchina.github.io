@@ -55,13 +55,14 @@
     const works=document.getElementById('works-grid');if(works)works.scrollIntoView({block:'start'});
   }
   async function start(){
+    if(navigator.onLine===false&&!location.hash.includes('access_token')){try{if('caches' in window&&await caches.match('/offline.html')){location.replace('/offline.html');return;}}catch(_){}}
     try{
       // Telegram's optional Mini App bridge is not needed in an ordinary in-app browser.
       if(/tgWebAppData|tgWebAppVersion/.test(location.hash+location.search)||window.TelegramWebviewProxy){
         window.loadSiteDependency('https://telegram.org/js/telegram-web-app.js',()=>window.Telegram?.WebApp,3500).catch(()=>{});
       }
       await window.loadSiteDependency('vendor/supabase-2.49.4.js',()=>window.supabase?.createClient,9000);
-      await window.loadSiteDependency('site-app.js?v=20261211-13',()=>window.__siteAppReady===true,10000);
+      await window.loadSiteDependency('site-app.js?v=20261211-14',()=>window.__siteAppReady===true,10000);
     }catch(e){console.warn('Site startup failed:',e?.message);await fallback();}
   }
   if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',start,{once:true});else start();

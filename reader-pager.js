@@ -35,9 +35,9 @@ function attach(text,{onChange=()=>{},onEdge=()=>{}}={}){
   const rs=rects(p),total=rs.reduce((n,r)=>n+r.height,0);let target=total*clamp(Number(fraction)||0,0,.99),r=rs[0];for(const q of rs){r=q;if(target<q.height)break;target-=q.height;}
   if(r)show(Math.floor((r.left-wrap.getBoundingClientRect().left+wrap.scrollLeft+2)/width()),false);else show(0,false);
  }
- function layout(){wrap.style.setProperty('--reader-column-width',width()+'px');}
- function mode(on,a){muted=true;enabled=!!on;wrap.classList.toggle('is-paged',enabled);bar.hidden=!enabled;if(enabled){layout();lastWidth=width();restore(a?.para,a?.fraction);draw();}else{wrap.scrollLeft=0;page=0;wrap.style.removeProperty('--reader-column-width');}muted=false;return enabled;}
- function validLayout(){if(!enabled)return true;const bounds=wrap.getBoundingClientRect();const r=document.createRange();r.selectNodeContents(text);const rects=Array.from(r.getClientRects());return !rects.some(x=>x.height>0&&x.width>0&&x.bottom>bounds.bottom+3&&x.left<bounds.right+wrap.scrollWidth&&x.right>bounds.left-2);}
+ function layout(){wrap.style.setProperty('--reader-column-width',width()+'px');wrap.style.setProperty('--reader-column-height',Math.max(1,wrap.clientHeight)+'px');}
+ function mode(on,a){muted=true;enabled=!!on;wrap.classList.toggle('is-paged',enabled);bar.hidden=!enabled;if(enabled){layout();lastWidth=width();restore(a?.para,a?.fraction);draw();}else{wrap.scrollLeft=0;page=0;wrap.style.removeProperty('--reader-column-width');wrap.style.removeProperty('--reader-column-height');}muted=false;return enabled;}
+ function validLayout(){if(!enabled)return true;const bounds=wrap.getBoundingClientRect();const walk=document.createTreeWalker(text,NodeFilter.SHOW_TEXT),r=document.createRange();let n;while(n=walk.nextNode()){if(!n.textContent.trim())continue;r.selectNodeContents(n);if(Array.from(r.getClientRects()).some(x=>x.height>0&&x.width>0&&(x.bottom>bounds.bottom+3||x.top<bounds.top-3)))return false;}return true;}
  function reflow(a){if(!enabled)return;layout();restore(a?.para,a?.fraction);draw();}
  prev.onclick=()=>step(-1);next.onclick=()=>step(1);range.oninput=()=>show(Number(range.value)-1);
  wrap.addEventListener('touchstart',e=>{if(enabled&&e.touches.length===1){const t=e.touches[0];gesture={x:t.clientX,y:t.clientY,at:Date.now()};}else gesture=null;},{passive:true});

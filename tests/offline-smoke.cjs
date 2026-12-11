@@ -11,13 +11,34 @@ let serverOffline=false;
 const server=http.createServer((req,res)=>{
  if(serverOffline){res.writeHead(503,{'Cache-Control':'no-store'});res.end('Offline fixture');return;}
  const url=new URL(req.url,'http://127.0.0.1');
- if(url.pathname==='/test-online.html'){res.setHeader('content-type','text/html');res.end('<!doctype html><html><body><p>Online fixture</p><script src="/site-boot.js?v=20261211-17"></script></body></html>');return;}
+ if(url.pathname==='/test-online.html'){res.setHeader('content-type','text/html');res.end('<!doctype html><html><body><p>Online fixture</p><script src="/site-boot.js?v=20261211-18"></script></body></html>');return;}
  const file=path.resolve(root,'.'+(url.pathname==='/'?'/index.html':url.pathname));
  if(!file.startsWith(root+path.sep)||!fs.existsSync(file)||!fs.statSync(file).isFile()){res.writeHead(404);res.end();return;}
  res.setHeader('content-type',mime[path.extname(file)]||'application/octet-stream');
  fs.createReadStream(file).pipe(res);
 });
+
+async function testOfflineEntitlements(){
+ const vm=require('node:vm'),source=fs.readFileSync(path.join(root,'site-app.js'),'utf8');
+ const start=source.indexOf('async function saveOfflineBook(bookId){'),end=source.indexOf("\nwindow.addEventListener('online'",start);
+ assert.ok(start>=0&&end>start);
+ for(const scenario of [{role:'admin',rights:{admin:true,books:[99],banned:false},want:15},{role:'user',rights:{admin:false,books:[99],banned:false},want:15},{role:'user',rights:{admin:false,books:[],banned:false},want:10},{role:'admin',rights:{admin:false,books:[],banned:false},want:0},{role:'user',rights:null,want:0},{role:null,rights:null,want:10},{role:'user',rights:{admin:false,books:[99],banned:true},want:0}]){
+  const user=scenario.role?{uid:'fixture',role:scenario.role}:null, saved=[], messages=[],scope='private:fixture';
+  const chapters=Array.from({length:15},(_,i)=>({id:String(i+1),title:'Chapter '+i,order:i,publish_at:null}));
+  chapters.push({id:'scheduled',order:16,publish_at:'2099-01-01'});
+  const L={PUBLIC:'public',identity:()=>({scope}),beginPrivate:()=>scope,persist:async()=>{},chapters:async()=>[],save:async(owner,meta,c)=>saved.push({owner,id:c.id,preview:meta.preview}),list:async()=>[]};
+  const sb={auth:{getUser:async()=>({data:{user:{id:'fixture'}}}),getSession:async()=>({data:{session:{user:{id:'fixture'},access_token:'verified'}}})},rpc:async()=>({data:scenario.rights,error:scenario.role&&scenario.rights===null?new Error('network'):null}),from:table=>({select:()=>({eq:()=>table==='books'?{maybeSingle:async()=>({data:{id:99,title:'Fixture',access_enabled:true,free_chapters:10}})}:{order:()=>({order:()=>({range:async()=>({data:chapters})})})}})})};
+  const ctx={window:{OfflineLibrary:L,indexedDB:{},caches:{}},crypto:{subtle:{}},navigator:{onLine:true,serviceWorker:{getRegistration:async()=>({active:true})}},caches:{match:async()=>true},document:{getElementById:()=>({})},currentBookId:99,currentUser:user,offlineDownloadBusy:false,SUPABASE_ANON_KEY:'anon',sb,offlineStatus:(_,s)=>messages.push(s),_alert:s=>messages.push(s),offlineRpc:async(id,token,priv)=>{assert.equal(priv,scenario.want===15);assert.equal(token,priv?'verified':'anon');return {text:'test'};},offlineImage:async()=>'',getRP:()=>({}),console};
+  await vm.runInNewContext(source.slice(start,end)+'\nsaveOfflineBook(99);',ctx);
+  assert.equal(saved.length,scenario.want,JSON.stringify({scenario,messages}));
+  assert.ok(saved.every(x=>x.owner===(scenario.want===15?scope:'public')));
+  assert.ok(saved.every(x=>x.id!=='scheduled'));
+ }
+ console.log('PASS: offline downloader chooses full or preview access by verified server rights; errors, bans, missing MFA and scheduled chapters fail closed');
+}
+
 (async()=>{
+ await testOfflineEntitlements();
  await new Promise(r=>server.listen(0,'127.0.0.1',r));
  let browser;
  try{

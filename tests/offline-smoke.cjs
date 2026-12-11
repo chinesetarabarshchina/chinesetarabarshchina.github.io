@@ -11,7 +11,7 @@ let serverOffline=false;
 const server=http.createServer((req,res)=>{
  if(serverOffline){res.writeHead(503,{'Cache-Control':'no-store'});res.end('Offline fixture');return;}
  const url=new URL(req.url,'http://127.0.0.1');
- if(url.pathname==='/test-online.html'){res.setHeader('content-type','text/html');res.end('<!doctype html><html><body><p>Online fixture</p><script src="/site-boot.js?v=20261211-18"></script></body></html>');return;}
+ if(url.pathname==='/test-online.html'){res.setHeader('content-type','text/html');res.end('<!doctype html><html><body><p>Online fixture</p><script src="/site-boot.js?v=20261211-19"></script></body></html>');return;}
  const file=path.resolve(root,'.'+(url.pathname==='/'?'/index.html':url.pathname));
  if(!file.startsWith(root+path.sep)||!fs.existsSync(file)||!fs.statSync(file).isFile()){res.writeHead(404);res.end();return;}
  res.setHeader('content-type',mime[path.extname(file)]||'application/octet-stream');
@@ -75,6 +75,23 @@ async function testOfflineEntitlements(){
   });
   assert.deepEqual(result.ids,['one','two']);assert.equal(result.text,'PRIVATE SECOND');assert.equal(result.plaintext,false);assert.equal(result.cipher,true);assert.equal(result.extractable,false);assert.match(result.public,/FREE/);assert.match(result.image,/^data:image\/png/);assert.equal(result.unsafeImage,'');assert.equal(result.position,4);
   console.log('PASS: encrypted private text, public text, ordering, partial book, non-exportable key');
+  await page.reload();
+  await page.locator('.book').filter({hasText:'Private fixture'}).getByRole('button',{name:'Продолжить чтение'}).click();
+  await page.locator('#text').getByText('PRIVATE SECOND').waitFor();
+  await page.locator('#settings-toggle').click();
+  await page.locator('#font-tools summary').click();
+  await page.locator('#font-catalog .font-item').filter({hasText:'Lora'}).getByRole('button',{name:'Скачать для офлайн'}).click();
+  await until(page,()=>document.getElementById('family').value==='font-lora');
+  assert.match(await page.locator('#text').evaluate(el=>getComputedStyle(el).fontFamily),/ReaderLocal_font_lora/);
+  await page.locator('#font-file').setInputFiles({name:'invalid.ttf',mimeType:'font/ttf',buffer:Buffer.from('not a font')});
+  await until(page,()=>document.getElementById('font-status').textContent.includes('не поддерживается'));
+  await page.locator('#font-file').setInputFiles(path.join(root,'fonts/PT-Serif.ttf'));
+  await until(page,()=>document.getElementById('family').value.startsWith('font-')&&document.getElementById('family').value!=='font-lora');
+  assert.equal(await page.evaluate(async()=> (await window.OfflineLibrary.storedFonts()).length),2);
+  await page.locator('#family').selectOption('serif');
+  await page.locator('#settings-toggle').click();
+  await page.locator('#back').click();
+  console.log('PASS: downloadable font and local import, invalid font rejected');
   serverOffline=true;
   await context.setOffline(true);
   await page.goto(origin+'/?source=app');
@@ -90,6 +107,10 @@ async function testOfflineEntitlements(){
   assert.equal(await page.locator('html').getAttribute('data-theme'),'black');
   assert.equal(await page.locator('#text').evaluate(el=>getComputedStyle(el).fontSize),'21px');
   assert.equal(await page.locator('#text').evaluate(el=>getComputedStyle(el).lineHeight),'42px');
+  await page.locator('#family').selectOption('font-lora');
+  assert.match(await page.locator('#text').evaluate(el=>getComputedStyle(el).fontFamily),/ReaderLocal_font_lora/);
+  await page.locator('#family').selectOption('sans');
+  console.log('PASS: saved font usable in cold offline reader');
   await page.locator('#focus').click();
   assert.equal(await page.locator('html').evaluate(el=>el.classList.contains('focus-reading')),true);
   await page.locator('#focus').click();
@@ -110,6 +131,11 @@ async function testOfflineEntitlements(){
   assert.equal(await page.locator('.page-viewport').evaluate(el=>el.classList.contains('is-paged')),true);
   const pagination=page.locator('.page-controls input');
   const pages=Number(await pagination.getAttribute('max'));assert.ok(pages>3);
+  await page.locator('#calculate-pages').click();
+  await until(page,()=>/из \d+ стр\./.test(document.getElementById('book-page-label').textContent));
+  const bookPages=Number((await page.locator('#book-page-label').innerText()).match(/из (\d+) стр\./)[1]);assert.ok(bookPages>=pages);
+  assert.match(await page.locator('#book-progress-label').innerText(),/сохранённой части/);
+  console.log('PASS: book page count is calculated locally for saved chapters');
   await pagination.fill('2');await pagination.dispatchEvent('input');
   assert.equal(await page.locator('.page-controls span').innerText(),'Стр. 2 / '+pages);
   await page.getByRole('button',{name:'Следующая страница',exact:true}).click();
@@ -123,6 +149,20 @@ async function testOfflineEntitlements(){
   await page.locator('#settings-toggle').click();await page.locator('#mode').selectOption('vertical');
   assert.equal(await page.locator('.page-viewport').evaluate(el=>el.classList.contains('is-paged')),false);
   console.log('PASS: horizontal pagination, page slider, arrows, font weight, offline reopen and vertical switch');
+  await page.evaluate(()=>{const t=document.querySelector('#text p').firstChild,r=document.createRange();r.setStart(t,0);r.setEnd(t,7);const sel=window.getSelection();sel.removeAllRanges();sel.addRange(r);});
+  await page.locator('#selection-tools').waitFor();
+  await page.locator('.color-picks [data-color=rose]').click();
+  await page.locator('#selection-note').fill('Личная заметка <script>test</script>');
+  await page.locator('#selection-save').click();
+  await page.locator('#text mark[data-annotation-color=rose]').waitFor();
+  assert.equal(await page.locator('#text mark[data-annotation-color=rose]').innerText(),'PRIVATE');
+  const annotation=await page.evaluate(async scope=>{const L=window.OfflineLibrary,a=(await L.annotations(scope,2))[0];const req=r=>new Promise((ok,fail)=>{r.onsuccess=()=>ok(r.result);r.onerror=()=>fail(r.error);});const db=await req(indexedDB.open('tarabar-offline-v1',1));const rec=await req(db.transaction('keys').objectStore('keys').get(['annotation',scope,'2',a.id]));db.close();return {id:a.id,note:a.note,cipher:rec.cipher.byteLength>0,plaintext:!!rec.data};},result.scope);
+  assert.equal(annotation.cipher,true);assert.equal(annotation.plaintext,false);
+  await page.reload();await page.locator('#text mark[data-annotation-color=rose]').waitFor();
+  await page.locator('#notes-toggle').click();await page.locator('#notes-list').getByText(annotation.note,{exact:true}).waitFor();
+  assert.equal(await page.locator('#notes-list script').count(),0);
+  await page.locator('#notes-close').click();
+  console.log('PASS: offline private highlight, note persistence, encrypted record and literal note text');
 
 
   console.log('PASS: cold offline navigation, resume chapter, previous chapter');
@@ -133,13 +173,14 @@ async function testOfflineEntitlements(){
   await until(page,()=>document.getElementById('reader').hidden&&document.getElementById('text').textContent==='');
   const blocked=await second.evaluate(async scope=>{try{await window.OfflineLibrary.read(scope,2,'one');return false;}catch(_){return true;}},result.scope);
   assert.equal(blocked,true);
+  assert.equal(await second.evaluate(async scope=>{try{await window.OfflineLibrary.annotations(scope,2);return false;}catch(_){return true;}},result.scope),true);
   assert.equal(await second.evaluate(async()=>!!(await window.OfflineLibrary.position(window.OfflineLibrary.PUBLIC,1))),false);
   await second.locator('.book').filter({hasText:'Public fixture'}).getByRole('button',{name:'Продолжить чтение'}).click();
   await second.locator('#text').getByText(/FREE <img/).waitFor();
   assert.equal(await second.locator('#text img').count(),0);
   console.log('PASS: cross-tab account switch closes paid reader; public remains; public position is isolated; HTML is literal text; safe image rendered');
   const cached=await second.evaluate(async()=>{const out=[];for(const k of await caches.keys())for(const req of await(await caches.open(k)).keys())out.push(new URL(req.url).pathname);return out;});
-  assert.ok(cached.includes('/offline.html'));assert.ok(!cached.includes('/pay.html'));assert.ok(cached.every(p=>!p.includes('/rest/v1/')));
+  assert.ok(cached.includes('/offline.html'));assert.ok(cached.includes('/reader-guide.pdf'));assert.ok(!cached.includes('/pay.html'));assert.ok(cached.every(p=>!p.includes('/rest/v1/')));
   console.log('PASS: only static shell cached, no payment or REST responses');
   assert.equal(await second.locator('html').getAttribute('data-theme'),'black');
   serverOffline=false;await context.setOffline(false);

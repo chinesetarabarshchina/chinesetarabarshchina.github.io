@@ -1,6 +1,6 @@
 // Cache static assets only. Never cache requests containing tokens, payments or API responses.
-const CACHE='tarabar-v23-offline-audit';
-const SHELL=['/index.html','/site-boot.js?v=20261211-22','/site-app.js?v=20261211-22','/offline.html','/reader-guide.pdf','/reader-pager.js?v=3','/reader-pager.css?v=2','/offline-store.js?v=10','/offline-reader.js?v=10','/offline-reader.css?v=9','/vendor/supabase-2.49.4.js','/public-catalog.json','/manifest.webmanifest','/icon-192.png','/icon-512-app.png','/icon-maskable.png'];
+const CACHE='tarabar-v24-guide-dragon';
+const SHELL=['/index.html','/site-boot.js?v=20261211-23','/site-app.js?v=20261211-23','/offline.html','/reader-guide.pdf','/reader-guide-dragon.pdf','/reader-pager.js?v=3','/reader-pager.css?v=2','/offline-store.js?v=10','/offline-reader.js?v=10','/offline-reader.css?v=9','/vendor/supabase-2.49.4.js','/public-catalog.json','/manifest.webmanifest','/icon-192.png','/icon-512-app.png','/icon-maskable.png'];
 const STATIC=new Set([...SHELL,'/vendor/mammoth-1.6.0.js','/favicon.png']);
 self.addEventListener('install',e=>e.waitUntil(caches.open(CACHE).then(c=>c.addAll(SHELL.map(p=>new Request(p,{cache:'reload'})))).then(()=>self.skipWaiting())));
 self.addEventListener('activate',e=>e.waitUntil(caches.keys().then(keys=>Promise.all(keys.filter(k=>k.startsWith('tarabar-')&&k!==CACHE).map(k=>caches.delete(k)))).then(()=>self.clients.claim())));
@@ -25,12 +25,12 @@ self.addEventListener('fetch',e=>{
  const req=e.request,url=new URL(req.url);
  if(req.method!=='GET'||url.origin!==self.location.origin)return;
  if(req.mode==='navigate'){
-  if(url.pathname==='/reader-guide.pdf'&&!url.search)e.respondWith(fresh(req,'/reader-guide.pdf'));
+  if((url.pathname==='/reader-guide.pdf'||url.pathname==='/reader-guide-dragon.pdf')&&!url.search)e.respondWith(fresh(req,url.pathname));
   else if(url.pathname==='/offline.html'&&!url.search)e.respondWith(fresh(req,'/offline.html'));
   else if((url.pathname==='/'||url.pathname==='/index.html')&&(!url.search||url.search==='?source=app'||/^\?refresh=\d+$/.test(url.search)))e.respondWith(fresh(req,'/index.html',true));
   return;
  }
  const key=url.pathname+url.search;
- if(key==='/public-catalog.json'||key==='/reader-guide.pdf')e.respondWith(fresh(req,key));
+ if(key==='/public-catalog.json'||key==='/reader-guide.pdf'||key==='/reader-guide-dragon.pdf')e.respondWith(fresh(req,key));
  else if(STATIC.has(key))e.respondWith(cachedFirst(req,key));
 });

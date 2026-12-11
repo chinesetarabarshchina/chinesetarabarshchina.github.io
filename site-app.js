@@ -1202,7 +1202,7 @@ async function installApp(){
   document.getElementById('install-body').innerHTML=
     '<p style="color:var(--muted);font-size:0.92rem;margin-bottom:14px">Сайт можно поставить на телефон как приложение: иконка на рабочем столе, открывается сразу, без адресной строки. Это <b>не расширение и не APK</b> — никаких разрешений, удаляется как обычная иконка.</p>'+
     oneClick+
-    '<p><a href="reader-guide.pdf" target="_blank" rel="noopener">Инструкция по приложению и библиотеке (PDF)</a></p>'+
+    '<p><a href="reader-guide-dragon.pdf" target="_blank" rel="noopener">Инструкция по приложению и библиотеке (PDF)</a></p>'+
     '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:14px">'+
       Object.keys(INSTALL_GUIDES).map(k=>'<button class="rtb-btn inst-tab" data-k="'+k+'" onclick="installTab(\''+k+'\')">'+INSTALL_GUIDES[k].name+'</button>').join('')+
     '</div><div id="install-guide"></div>';

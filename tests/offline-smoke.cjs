@@ -116,11 +116,11 @@ async function testOfflineEntitlements(){
   await page.locator('#focus').click();
   await page.getByRole('button',{name:'← Предыдущая'}).click();
   await page.locator('#text').getByText('PRIVATE FIRST').waitFor();
-  await page.evaluate(()=>{const p=document.querySelectorAll('#text p')[1],r=p.getBoundingClientRect();window.scrollTo(0,r.top+window.scrollY+r.height*.54-window.innerHeight*.25);});
+  await page.evaluate(()=>{const p=document.querySelectorAll('#text p')[1],r=p.getBoundingClientRect(),w=document.querySelector('.page-viewport');w.scrollTop=r.top-w.getBoundingClientRect().top+w.scrollTop+r.height*.54-w.clientHeight*.25;});
   await until(page,()=>{const keys=Object.keys(localStorage).filter(k=>k.startsWith('offline-pos-v4:'));return keys.some(k=>{const p=JSON.parse(localStorage.getItem(k));return p.id==='one'&&p.para===1&&p.fraction>.45&&p.fraction<.65;});});
   await page.reload();
   await page.locator('#text').getByText('PRIVATE FIRST').waitFor();
-  await until(page,()=>{const p=document.querySelectorAll('#text p')[1];if(!p)return false;const r=p.getBoundingClientRect(),f=(window.innerHeight*.25-r.top)/r.height;return f>.45&&f<.65;});
+  await until(page,()=>{const p=document.querySelectorAll('#text p')[1];if(!p)return false;const w=document.querySelector('.page-viewport'),r=p.getBoundingClientRect(),f=(w.getBoundingClientRect().top+w.clientHeight*.25-r.top)/r.height;return f>.45&&f<.65;});
   console.log('PASS: offline reload restores a point halfway through a long paragraph');
   await page.locator('#settings-toggle').click();
   await page.locator('#mode').selectOption('horizontal');
@@ -131,6 +131,7 @@ async function testOfflineEntitlements(){
   assert.equal(await page.locator('.page-viewport').evaluate(el=>el.classList.contains('is-paged')),true);
   const pagination=page.locator('.page-controls input');
   const pages=Number(await pagination.getAttribute('max'));assert.ok(pages>3);
+  await page.locator('#settings-close').click();await page.locator('#nav-toggle').click();
   await page.locator('#calculate-pages').click();
   await until(page,()=>/из \d+ стр\./.test(document.getElementById('book-page-label').textContent));
   const bookPages=Number((await page.locator('#book-page-label').innerText()).match(/из (\d+) стр\./)[1]);assert.ok(bookPages>=pages);
@@ -139,6 +140,7 @@ async function testOfflineEntitlements(){
   await page.locator('#book-page-input').fill(String(bookPages));await page.locator('#book-page-go').click();
   await page.locator('#text').getByText('PRIVATE SECOND').waitFor();
   await until(page,()=>!document.getElementById('book-page-go').disabled);
+  await page.locator('#nav-toggle').click();
   await page.locator('#book-page-input').fill('2');await page.locator('#book-page-go').click();
   await page.locator('#text').getByText('PRIVATE FIRST').waitFor();await until(page,()=>!document.getElementById('book-page-go').disabled&&document.querySelector('.page-controls input').value==='2');
   console.log('PASS: global page navigation jumps across chapter boundaries');
@@ -155,6 +157,7 @@ async function testOfflineEntitlements(){
   await until(page,()=>document.querySelector('.page-controls input').value==='2');
   await page.locator('#settings-toggle').click();await page.locator('#mode').selectOption('vertical');
   assert.equal(await page.locator('.page-viewport').evaluate(el=>el.classList.contains('is-paged')),false);
+  await page.locator('#settings-close').click();
   console.log('PASS: horizontal pagination, page slider, arrows, font weight, offline reopen and vertical switch');
   await page.evaluate(()=>{const t=document.querySelector('#text p').firstChild,r=document.createRange();r.setStart(t,0);r.setEnd(t,7);const sel=window.getSelection();sel.removeAllRanges();sel.addRange(r);});
   await page.locator('#selection-tools').waitFor();

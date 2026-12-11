@@ -136,6 +136,12 @@ async function testOfflineEntitlements(){
   const bookPages=Number((await page.locator('#book-page-label').innerText()).match(/из (\d+) стр\./)[1]);assert.ok(bookPages>=pages);
   assert.match(await page.locator('#book-progress-label').innerText(),/сохранённой части/);
   console.log('PASS: book page count is calculated locally for saved chapters');
+  await page.locator('#book-page-input').fill(String(bookPages));await page.locator('#book-page-go').click();
+  await page.locator('#text').getByText('PRIVATE SECOND').waitFor();
+  await page.locator('#book-page-input').fill('2');await page.locator('#book-page-go').click();
+  await page.locator('#text').getByText('PRIVATE FIRST').waitFor();await until(page,()=>document.querySelector('.page-controls input').value==='2');
+  console.log('PASS: global page navigation jumps across chapter boundaries');
+
   await pagination.fill('2');await pagination.dispatchEvent('input');
   assert.equal(await page.locator('.page-controls span').innerText(),'Стр. 2 / '+pages);
   await page.getByRole('button',{name:'Следующая страница',exact:true}).click();
@@ -161,8 +167,17 @@ async function testOfflineEntitlements(){
   await page.reload();await page.locator('#text mark[data-annotation-color=rose]').waitFor();
   await page.locator('#notes-toggle').click();await page.locator('#notes-list').getByText(annotation.note,{exact:true}).waitFor();
   assert.equal(await page.locator('#notes-list script').count(),0);
+  await page.locator('#notes-list').getByRole('button',{name:'Показать фрагмент'}).click();await page.locator('.annotation-excerpt').getByText('PRIVATE',{exact:true}).waitFor();
+
   await page.locator('#notes-close').click();
   console.log('PASS: offline private highlight, note persistence, encrypted record and literal note text');
+  await page.locator('#search-toggle').click();await page.locator('#search-query').fill('PRIVATE SECOND');await page.locator('#search-run').click();
+  await page.locator('#search-results .search-result').getByText('PRIVATE SECOND',{exact:true}).waitFor();
+  await page.locator('#search-results .search-result').click();await page.locator('#text').getByText('PRIVATE SECOND').waitFor();
+  assert.equal(await page.locator('#search-results .search-result').count(),0);
+  await page.locator('#search-toggle').click();await page.locator('#search-query').fill('PRIVATE');await page.locator('#search-run').click();await page.locator('#search-results .search-result').first().waitFor();
+  console.log('PASS: local search works with network disabled and jumps to matching chapter');
+
 
 
   console.log('PASS: cold offline navigation, resume chapter, previous chapter');
@@ -170,7 +185,7 @@ async function testOfflineEntitlements(){
   await second.evaluate(()=>{
     const L=window.OfflineLibrary;localStorage.setItem(L.AUTH,JSON.stringify({user:{id:'22222222-2222-4222-8222-222222222222'}}));L.invalidate('22222222-2222-4222-8222-222222222222');
   });
-  await until(page,()=>document.getElementById('reader').hidden&&document.getElementById('text').textContent==='');
+  await until(page,()=>document.getElementById('reader').hidden&&document.getElementById('text').textContent===''&&document.getElementById('search-results').textContent==='');
   const blocked=await second.evaluate(async scope=>{try{await window.OfflineLibrary.read(scope,2,'one');return false;}catch(_){return true;}},result.scope);
   assert.equal(blocked,true);
   assert.equal(await second.evaluate(async scope=>{try{await window.OfflineLibrary.annotations(scope,2);return false;}catch(_){return true;}},result.scope),true);

@@ -1,6 +1,6 @@
 // Cache static assets only. Never cache requests containing tokens, payments or API responses.
-const CACHE='tarabar-v19-access';
-const SHELL=['/index.html','/site-boot.js?v=20261211-18','/site-app.js?v=20261211-18','/offline.html','/reader-pager.js?v=1','/reader-pager.css?v=1','/offline-store.js?v=6','/offline-reader.js?v=6','/offline-reader.css?v=6','/vendor/supabase-2.49.4.js','/public-catalog.json','/manifest.webmanifest','/icon-192.png','/icon-512-app.png','/icon-maskable.png'];
+const CACHE='tarabar-v20-tools';
+const SHELL=['/index.html','/site-boot.js?v=20261211-19','/site-app.js?v=20261211-19','/offline.html','/reader-guide.pdf','/reader-pager.js?v=1','/reader-pager.css?v=1','/offline-store.js?v=7','/offline-reader.js?v=7','/offline-reader.css?v=7','/vendor/supabase-2.49.4.js','/public-catalog.json','/manifest.webmanifest','/icon-192.png','/icon-512-app.png','/icon-maskable.png'];
 const STATIC=new Set([...SHELL,'/vendor/mammoth-1.6.0.js','/favicon.png']);
 self.addEventListener('install',e=>e.waitUntil(caches.open(CACHE).then(c=>c.addAll(SHELL.map(p=>new Request(p,{cache:'reload'})))).then(()=>self.skipWaiting())));
 self.addEventListener('activate',e=>e.waitUntil(caches.keys().then(keys=>Promise.all(keys.filter(k=>k.startsWith('tarabar-')&&k!==CACHE).map(k=>caches.delete(k)))).then(()=>self.clients.claim())));
@@ -25,7 +25,8 @@ self.addEventListener('fetch',e=>{
  const req=e.request,url=new URL(req.url);
  if(req.method!=='GET'||url.origin!==self.location.origin)return;
  if(req.mode==='navigate'){
-  if(url.pathname==='/offline.html'&&!url.search)e.respondWith(fresh(req,'/offline.html'));
+  if(url.pathname==='/reader-guide.pdf'&&!url.search)e.respondWith(cachedFirst(req,'/reader-guide.pdf'));
+  else if(url.pathname==='/offline.html'&&!url.search)e.respondWith(fresh(req,'/offline.html'));
   else if((url.pathname==='/'||url.pathname==='/index.html')&&(!url.search||url.search==='?source=app'||/^\?refresh=\d+$/.test(url.search)))e.respondWith(fresh(req,'/index.html',true));
   return;
  }

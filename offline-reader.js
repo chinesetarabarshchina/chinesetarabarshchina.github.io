@@ -45,8 +45,8 @@ function updateProgress(){if(!active)return;let v;if(pager.isEnabled()){v=pager.
 window.addEventListener('scroll',updateProgress,{passive:true});
 function readAnchor(){if(pager.isEnabled())return pager.anchor();let i=0;const ps=$('text').querySelectorAll('p'),line=window.innerHeight*.25;for(let j=0;j<ps.length;j++){if(ps[j].getBoundingClientRect().top<=line)i=j;else break;}const r=ps[i]?.getBoundingClientRect();return {para:i,fraction:r&&r.height>0?Math.max(0,Math.min(.99,(line-r.top)/r.height)):0};}
 function restoreAnchor(para,fraction,scroll){if(pager.isEnabled()){pager.restore(para,fraction);return;}const p=$('text').querySelectorAll('p')[para];if(p&&(para>0||Number(fraction)>0)){const r=p.getBoundingClientRect();window.scrollTo(0,Math.max(0,r.top+window.scrollY+r.height*Math.max(0,Math.min(.99,Number(fraction)||0))-window.innerHeight*.25));}else window.scrollTo(0,scroll||0);}
-function saveCurrent(){if(!active||opening||!items[idx]||L.sessionUid()!==activeUid)return;const a=readAnchor();return L.setPosition(active.owner,active.id,items[idx].id,window.scrollY,a.para,a.fraction).catch(()=>{});}
-window.addEventListener('scroll',()=>{if(!active||opening||!items[idx]||pager.isEnabled())return;saveCurrent();},{passive:true});
+function saveCurrent(){if(!active||opening||!items[idx]||L.sessionUid()!==activeUid)return;clearTimeout(saveTimer);const a=readAnchor();return L.setPosition(active.owner,active.id,items[idx].id,window.scrollY,a.para,a.fraction).catch(()=>{});}
+window.addEventListener('scroll',()=>{if(!active||opening||!items[idx]||pager.isEnabled())return;clearTimeout(saveTimer);saveTimer=setTimeout(saveCurrent,120);},{passive:true});
 window.addEventListener('pagehide',saveCurrent);
 document.addEventListener('visibilitychange',()=>{if(document.hidden)saveCurrent();});
 function verifyIdentity(){if(active&&(L.sessionUid()!==activeUid||(active.owner!==L.PUBLIC&&(L.identity()?.scope!==active.owner||active.expires<=Date.now())))){reset();status('Личная копия закрыта. Проверьте аккаунт и срок доступа.');refresh();}}

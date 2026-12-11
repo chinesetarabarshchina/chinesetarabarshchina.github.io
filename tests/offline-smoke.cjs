@@ -11,7 +11,7 @@ let serverOffline=false;
 const server=http.createServer((req,res)=>{
  if(serverOffline){res.writeHead(503,{'Cache-Control':'no-store'});res.end('Offline fixture');return;}
  const url=new URL(req.url,'http://127.0.0.1');
- if(url.pathname==='/test-online.html'){res.setHeader('content-type','text/html');res.end('<!doctype html><html><body><p>Online fixture</p><script src="/site-boot.js?v=20261211-16"></script></body></html>');return;}
+ if(url.pathname==='/test-online.html'){res.setHeader('content-type','text/html');res.end('<!doctype html><html><body><p>Online fixture</p><script src="/site-boot.js?v=20261211-17"></script></body></html>');return;}
  const file=path.resolve(root,'.'+(url.pathname==='/'?'/index.html':url.pathname));
  if(!file.startsWith(root+path.sep)||!fs.existsSync(file)||!fs.statSync(file).isFile()){res.writeHead(404);res.end();return;}
  res.setHeader('content-type',mime[path.extname(file)]||'application/octet-stream');
@@ -80,6 +80,26 @@ const server=http.createServer((req,res)=>{
   await page.locator('#text').getByText('PRIVATE FIRST').waitFor();
   await until(page,()=>{const p=document.querySelectorAll('#text p')[1];if(!p)return false;const r=p.getBoundingClientRect(),f=(window.innerHeight*.25-r.top)/r.height;return f>.45&&f<.65;});
   console.log('PASS: offline reload restores a point halfway through a long paragraph');
+  await page.locator('#settings-toggle').click();
+  await page.locator('#mode').selectOption('horizontal');
+  await page.locator('#weight').fill('600');
+  await page.locator('#weight').dispatchEvent('change');
+  assert.equal(await page.locator('#text').evaluate(el=>getComputedStyle(el).fontWeight),'600');
+  assert.equal(await page.locator('.page-viewport').evaluate(el=>el.classList.contains('is-paged')),true);
+  const pagination=page.locator('.page-controls input');
+  const pages=Number(await pagination.getAttribute('max'));assert.ok(pages>2);
+  await pagination.fill('2');await pagination.dispatchEvent('input');
+  assert.equal(await page.locator('.page-controls span').innerText(),'Стр. 2 / '+pages);
+  await page.getByRole('button',{name:'Следующая страница',exact:true}).click();
+  assert.equal(await pagination.inputValue(),'3');
+  await page.getByRole('button',{name:'Предыдущая страница',exact:true}).click();
+  assert.equal(await pagination.inputValue(),'2');
+  await page.reload();await page.locator('#text').getByText('PRIVATE FIRST').waitFor();
+  await until(page,()=>document.querySelector('.page-controls input').value==='2');
+  await page.locator('#settings-toggle').click();await page.locator('#mode').selectOption('vertical');
+  assert.equal(await page.locator('.page-viewport').evaluate(el=>el.classList.contains('is-paged')),false);
+  console.log('PASS: horizontal pagination, page slider, arrows, font weight, offline reopen and vertical switch');
+
 
   console.log('PASS: cold offline navigation, resume chapter, previous chapter');
   const second=await context.newPage();await second.goto(origin+'/offline.html');

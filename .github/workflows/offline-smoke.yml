@@ -1,7 +1,17 @@
 name: Offline reader smoke test
 on:
   push:
-    branches: [offline-library-v1]
+    branches: [main, offline-library-v1]
+    paths:
+      - 'offline*'
+      - 'reader-pager.*'
+      - 'reader-guide.*'
+      - 'site-app.js'
+      - 'site-boot.js'
+      - 'sw.js'
+      - 'index.html'
+      - 'tests/**'
+      - '.github/workflows/offline-smoke.yml'
   pull_request:
     paths:
       - 'offline*'

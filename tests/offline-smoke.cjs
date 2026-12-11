@@ -11,7 +11,7 @@ let serverOffline=false;
 const server=http.createServer((req,res)=>{
  if(serverOffline){res.writeHead(503,{'Cache-Control':'no-store'});res.end('Offline fixture');return;}
  const url=new URL(req.url,'http://127.0.0.1');
- if(url.pathname==='/test-online.html'){res.setHeader('content-type','text/html');res.end('<!doctype html><html><body><p>Online fixture</p><script src="/site-boot.js?v=20261211-21"></script></body></html>');return;}
+ if(url.pathname==='/test-online.html'){res.setHeader('content-type','text/html');res.end('<!doctype html><html><body><p>Online fixture</p><script src="/site-boot.js?v=20261211-22"></script></body></html>');return;}
  const file=path.resolve(root,'.'+(url.pathname==='/'?'/index.html':url.pathname));
  if(!file.startsWith(root+path.sep)||!fs.existsSync(file)||!fs.statSync(file).isFile()){res.writeHead(404);res.end();return;}
  res.setHeader('content-type',mime[path.extname(file)]||'application/octet-stream');
@@ -26,7 +26,7 @@ async function testOfflineEntitlements(){
   const user=scenario.role?{uid:'fixture',role:scenario.role}:null, saved=[], messages=[],scope='private:fixture';
   const chapters=Array.from({length:15},(_,i)=>({id:String(i+1),title:'Chapter '+i,order:i,publish_at:null}));
   chapters.push({id:'scheduled',order:16,publish_at:'2099-01-01'});
-  const L={PUBLIC:'public',identity:()=>({scope}),beginPrivate:()=>scope,persist:async()=>{},chapters:async()=>[],save:async(owner,meta,c)=>saved.push({owner,id:c.id,preview:meta.preview}),list:async()=>[]};
+  const L={PUBLIC:'public',sessionUid:()=>user?.uid||null,reconcileBook:async()=>{},identity:()=>({scope}),beginPrivate:()=>scope,persist:async()=>{},chapters:async()=>[],save:async(owner,meta,c)=>saved.push({owner,id:c.id,preview:meta.preview}),list:async()=>[]};
   const sb={auth:{getUser:async()=>({data:{user:{id:'fixture'}}}),getSession:async()=>({data:{session:{user:{id:'fixture'},access_token:'verified'}}})},rpc:async()=>({data:scenario.rights,error:scenario.role&&scenario.rights===null?new Error('network'):null}),from:table=>({select:()=>({eq:()=>table==='books'?{maybeSingle:async()=>({data:{id:99,title:'Fixture',access_enabled:true,free_chapters:10}})}:{order:()=>({order:()=>({range:async()=>({data:chapters})})})}})})};
   const ctx={window:{OfflineLibrary:L,indexedDB:{},caches:{}},crypto:{subtle:{}},navigator:{onLine:true,serviceWorker:{getRegistration:async()=>({active:true})}},caches:{match:async()=>true},document:{getElementById:()=>({})},currentBookId:99,currentUser:user,offlineDownloadBusy:false,SUPABASE_ANON_KEY:'anon',sb,offlineStatus:(_,s)=>messages.push(s),_alert:s=>messages.push(s),offlineRpc:async(id,token,priv)=>{assert.equal(priv,scenario.want===15);assert.equal(token,priv?'verified':'anon');return {text:'test'};},offlineImage:async()=>'',getRP:()=>({}),console};
   await vm.runInNewContext(source.slice(start,end)+'\nsaveOfflineBook(99);',ctx);
@@ -75,6 +75,18 @@ async function testOfflineEntitlements(){
   });
   assert.deepEqual(result.ids,['one','two']);assert.equal(result.text,'PRIVATE SECOND');assert.equal(result.plaintext,false);assert.equal(result.cipher,true);assert.equal(result.extractable,false);assert.match(result.public,/FREE/);assert.match(result.image,/^data:image\/png/);assert.equal(result.unsafeImage,'');assert.equal(result.position,4);
   console.log('PASS: encrypted private text, public text, ordering, partial book, non-exportable key');
+  const reconciled=await page.evaluate(async()=>{
+    const L=window.OfflineLibrary,meta={id:99,title:'Prune fixture',author:'Test',total:3};
+    await L.save(L.PUBLIC,meta,{id:'old',title:'Withdrawn',rank:0},'withdrawn');
+    await L.save(L.PUBLIC,meta,{id:'keep',title:'Old title',rank:1},'keep');
+    await L.reconcileBook(L.PUBLIC,{...meta,title:'New title',preview:true},[{id:'keep',title:'Updated chapter',rank:0}]);
+    const rows=await L.chapters(L.PUBLIC,99),book=await L.accessState(L.PUBLIC,99,'keep');
+    let blocked=false;try{await L.accessState(L.PUBLIC,99,'old');}catch(_){blocked=true;}
+    await L.remove(L.PUBLIC,99);
+    return {rows,book,blocked};
+  });
+  assert.equal(reconciled.rows.length,1);assert.equal(reconciled.rows[0].title,'Updated chapter');assert.equal(reconciled.rows[0].rank,0);assert.equal(reconciled.book.total,1);assert.equal(reconciled.book.preview,true);assert.equal(reconciled.blocked,true);
+  console.log('PASS: withdrawn chapters pruned, metadata refreshed, removed chapter cannot reopen');
   await page.reload();
   await page.locator('.book').filter({hasText:'Private fixture'}).getByRole('button',{name:'Продолжить чтение'}).click();
   await page.locator('#text').getByText('PRIVATE SECOND').waitFor();

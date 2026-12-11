@@ -3797,11 +3797,11 @@ async function saveOfflineBook(bookId){
  if(!navigator.onLine){_alert('Для сохранения новых глав нужно подключение к интернету.');return;}
  const startUid=currentUser?.uid||null;
  let owner=L.PUBLIC,token=SUPABASE_ANON_KEY,privateCopy=false,saved=0,imagesMissed=0;
- const guard=()=>{if((currentUser?.uid||null)!==startUid||(privateCopy&&L.identity()?.scope!==owner))throw new Error('Аккаунт изменился. Загрузка остановлена.');};
+ const guard=()=>{if((currentUser?.uid||null)!==startUid||L.sessionUid()!==startUid||(privateCopy&&L.identity()?.scope!==owner))throw new Error('Аккаунт изменился. Загрузка остановлена.');};
  const btn=document.getElementById('offline-save-btn');
  offlineDownloadBusy=true;if(btn)btn.disabled=true;
  try{
-  offlineStatus(bookId,'Проверяем доступ…');
+  offlineStatus(bookId,'Проверяем доступ…');guard();
   // Get the current server state rather than cached book metadata.
   const br=await sb.from('books').select('id,title,author,access_enabled,free_chapters').eq('id',bookId).maybeSingle();
   guard();if(br.error||!br.data)throw new Error('Не удалось проверить произведение.');
@@ -3821,17 +3821,22 @@ async function saveOfflineBook(bookId){
     }
   }
   const fresh=[];
+  let chapterListComplete=false;
   for(let offset=0;offset<100000;offset+=500){
     const q=await sb.from('chapters').select('id,title,order,publish_at').eq('book_id',bookId).order('order',{ascending:true}).order('id',{ascending:true}).range(offset,offset+499);
     guard();if(q.error||!Array.isArray(q.data))throw new Error('Не удалось обновить оглавление.');
-    fresh.push(...q.data);if(q.data.length<500)break;
+    fresh.push(...q.data);if(q.data.length<500){chapterListComplete=true;break;}
   }
+  if(!chapterListComplete)throw new Error('Оглавление превышает поддерживаемый объём. Сохранение остановлено без изменения копии.');
   const published=fresh.filter(c=>!c.publish_at||Date.parse(c.publish_at)<=Date.now()).sort((a,b)=>(a.order||0)-(b.order||0)||(String(a.id)<String(b.id)?-1:String(a.id)>String(b.id)?1:0));
   const preview=paid&&!privateCopy;
   const n=Number(book.free_chapters);
-  const target=(preview?published.slice(0,Number.isSafeInteger(n)&&n>0?n:0):published).map((c,rank)=>({...c,rank}));
+  const publicTarget=(paid?published.slice(0,Number.isSafeInteger(n)&&n>0?n:0):published).map((c,rank)=>({...c,rank}));
+  const target=privateCopy?published.map((c,rank)=>({...c,rank})):publicTarget;
+  guard();await L.reconcileBook(L.PUBLIC,{id:bookId,title:book.title,author:book.author,preview:paid},publicTarget);guard();
+  if(privateCopy){await L.reconcileBook(owner,{id:bookId,title:book.title,author:book.author,preview:false},target);guard();}
   if(!target.length)throw new Error(preview?'Для сохранения этой книги сначала приобретите доступ и войдите в аккаунт.':'Нет опубликованных глав для сохранения.');
-  if('serviceWorker' in navigator){const reg=await navigator.serviceWorker.getRegistration();if(!reg?.active||!('caches' in window)||!(await caches.match('/offline.html'))||!(await caches.match('/offline-store.js?v=9'))||!(await caches.match('/offline-reader.js?v=9'))||!(await caches.match('/offline-reader.css?v=9')))throw new Error('Офлайн-приложение ещё не готово. Перезагрузите страницу и повторите.');}
+  if('serviceWorker' in navigator){const reg=await navigator.serviceWorker.getRegistration();if(!reg?.active||!('caches' in window)||!(await caches.match('/offline.html'))||!(await caches.match('/offline-store.js?v=10'))||!(await caches.match('/offline-reader.js?v=10'))||!(await caches.match('/offline-reader.css?v=9')))throw new Error('Офлайн-приложение ещё не готово. Перезагрузите страницу и повторите.');}
   else throw new Error('Этот браузер не поддерживает офлайн-приложение.');
   await L.persist();guard();
   const existing=new Set((await L.chapters(owner,String(bookId))).map(c=>c.id));

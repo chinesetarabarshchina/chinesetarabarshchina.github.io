@@ -2,7 +2,7 @@ CREATE OR REPLACE FUNCTION public.offline_entitlements()
 RETURNS jsonb LANGUAGE sql STABLE SECURITY DEFINER SET search_path=''
 AS $f$
  SELECT jsonb_build_object('admin',public.is_admin(),'banned',coalesce(u.banned,false),
- 'books',coalesce((SELECT jsonb_agg(b.id) FROM public.books b WHERE b.access_enabled IS TRUE AND (public.is_admin() OR EXISTS(SELECT 1 FROM public.book_access a WHERE a.user_id=auth.uid() AND a.book_id=b.id))), '[]'::jsonb))
+ 'books',CASE WHEN coalesce(u.banned,false) THEN '[]'::jsonb ELSE coalesce((SELECT jsonb_agg(b.id) FROM public.books b WHERE b.access_enabled IS TRUE AND (public.is_admin() OR EXISTS(SELECT 1 FROM public.book_access a WHERE a.user_id=auth.uid() AND a.book_id=b.id))), '[]'::jsonb) END)
  FROM public.users u WHERE u.id=auth.uid()::text
 $f$;
 REVOKE ALL ON FUNCTION public.offline_entitlements() FROM PUBLIC,anon;

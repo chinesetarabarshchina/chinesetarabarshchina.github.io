@@ -33,7 +33,26 @@ async function save(owner,meta,chapter,plain,image=''){
 }
 async function list(){const rows=await all('books');const m=identity();return rows.filter(b=>b.owner===PUBLIC||b.owner===m?.scope).sort((a,b)=>b.updated-a.updated);}
 async function chapters(owner,book){requireOwner(owner);const d=await db(),r=await new Promise((ok,fail)=>{const a=[],cursor=d.transaction('chapters').objectStore('chapters').index('book').openCursor(IDBKeyRange.only([owner,String(book)]));cursor.onerror=()=>fail(cursor.error);cursor.onsuccess=()=>{const c=cursor.result;if(!c){ok(a);return;}const {id,title,rank}=c.value;a.push({id,title,rank});c.continue();};});requireOwner(owner);return r.sort((a,b)=>a.rank-b.rank||a.id.localeCompare(b.id));}
-async function read(owner,book,id){requireOwner(owner);book=String(book);id=String(id);const b=await get('books',[owner,book]);if(!b)throw new Error('Книга не сохранена');if(owner!==PUBLIC&&(!(b.expires>Date.now())))throw new Error('Срок офлайн-доступа истёк. Подключитесь к интернету и обновите доступ.');const r=await get('chapters',[owner,book,id]);if(!r)throw new Error('Глава не сохранена');let text,image='';if(owner===PUBLIC){text=r.text;image=safeImage(r.image);}else{const k=await keyFor(owner,false);if(!k)throw new Error('Ключ недоступен. Сохраните книгу заново.');const payload=dec.decode(await crypto.subtle.decrypt({name:'AES-GCM',iv:r.iv,additionalData:aad(owner,book,id)},k,r.cipher));if(r.format===2){const parsed=JSON.parse(payload);text=parsed.text;image=safeImage(parsed.image);}else text=payload;}requireOwner(owner);if(typeof text!=='string')throw new Error('Повреждённая копия главы');return {text,image,title:r.title};}
+// Recheck actual IndexedDB access, including revocation/deletion by another tab.
+async function accessState(owner,book,id){
+ requireOwner(owner);book=String(book);const d=await db();requireOwner(owner);
+ const t=d.transaction(['books','chapters']),b=await req(t.objectStore('books').get([owner,book]));
+ if(!b||(owner!==PUBLIC&&!(b.expires>Date.now())))throw new Error('Срок доступа истёк или сохранённая копия удалена.');
+ if(id!=null&&!(await req(t.objectStore('chapters').getKey([owner,book,String(id)]))))throw new Error('Глава больше не сохранена.');
+ requireOwner(owner);return b;
+}
+// Refresh metadata and remove chapters no longer available on an explicit online download.
+async function reconcileBook(owner,meta,target){
+ requireOwner(owner);const book=String(meta.id),wanted=new Map(target.map(c=>[String(c.id),c]));const d=await db();requireOwner(owner);
+ const t=d.transaction(['books','chapters'],'readwrite'),finished=done(t),bs=t.objectStore('books'),cs=t.objectStore('chapters');
+ const r=bs.get([owner,book]);r.onsuccess=()=>{if(!allowed(owner)){t.abort();return;}const b=r.result;if(!b)return;
+  const cur=cs.index('book').openCursor(IDBKeyRange.only([owner,book]));let kept=0;
+  cur.onsuccess=()=>{if(!allowed(owner)){t.abort();return;}const c=cur.result;if(c){const ch=wanted.get(c.value.id);if(!ch)c.delete();else{kept++;if(c.value.rank!==ch.rank||c.value.title!==String(ch.title||'Глава'))c.update({...c.value,rank:ch.rank,title:String(ch.title||'Глава')});}c.continue();}
+   else if(!kept)bs.delete([owner,book]);else bs.put({...b,title:String(meta.title),author:String(meta.author||''),total:target.length,preview:!!meta.preview});
+  };
+ };await finished;requireOwner(owner);
+}
+async function read(owner,book,id){requireOwner(owner);book=String(book);id=String(id);const b=await get('books',[owner,book]);if(!b)throw new Error('Книга не сохранена');if(owner!==PUBLIC&&(!(b.expires>Date.now())))throw new Error('Срок офлайн-доступа истёк. Подключитесь к интернету и обновите доступ.');const r=await get('chapters',[owner,book,id]);if(!r)throw new Error('Глава не сохранена');let text,image='';if(owner===PUBLIC){text=r.text;image=safeImage(r.image);}else{const k=await keyFor(owner,false);if(!k)throw new Error('Ключ недоступен. Сохраните книгу заново.');const payload=dec.decode(await crypto.subtle.decrypt({name:'AES-GCM',iv:r.iv,additionalData:aad(owner,book,id)},k,r.cipher));if(r.format===2){const parsed=JSON.parse(payload);text=parsed.text;image=safeImage(parsed.image);}else text=payload;}await accessState(owner,book,id);if(typeof text!=='string')throw new Error('Повреждённая копия главы');return {text,image,title:r.title};}
 async function remove(owner,book){requireOwner(owner);book=String(book);const d=await db();requireOwner(owner);const t=d.transaction(['books','chapters','positions'],'readwrite'),p=done(t);t.objectStore('books').delete([owner,book]);t.objectStore('positions').delete([positionOwner(owner),book]);try{localStorage.removeItem(journalKey(positionOwner(owner),book));}catch(_){}const r=t.objectStore('chapters').index('book').openCursor(IDBKeyRange.only([owner,book]));r.onsuccess=()=>{const c=r.result;if(c){c.delete();c.continue();}};await p;}
 async function reconcile(uid,ids){const m=identity();if(!m||m.uid!==uid)return;const allow=new Set(ids.map(String));for(const b of await list()){if(b.owner!==m.scope||!allowed(m.scope))continue;if(!allow.has(b.id))await remove(b.owner,b.id);else await write('books',{...b,expires:Date.now()+LEASE});}}
 function positionOwner(owner){return owner===PUBLIC?'public-position:'+(sessionUid()||'guest'):owner;}
@@ -83,5 +102,5 @@ async function saveFont(record){if(!record||!/^font-[a-zA-Z0-9-]{1,80}$/.test(re
 async function deleteFont(id){const d=await db(),t=d.transaction('keys','readwrite'),finished=done(t);t.objectStore('keys').delete(['reader-font',String(id)]);await finished;}
 
 async function persist(){try{return await navigator.storage?.persist?.();}catch(_){return false;}}
-window.OfflineLibrary=Object.freeze({PUBLIC,identity,sessionUid,invalidate,beginPrivate,save,list,chapters,read,remove,reconcile,position,setPosition,pendingPositions,importPosition,safeImage,annotations,saveAnnotation,deleteAnnotation,storedFonts,saveFont,deleteFont,persist,MARK,AUTH});
+window.OfflineLibrary=Object.freeze({PUBLIC,identity,sessionUid,invalidate,beginPrivate,save,list,chapters,read,accessState,reconcileBook,remove,reconcile,position,setPosition,pendingPositions,importPosition,safeImage,annotations,saveAnnotation,deleteAnnotation,storedFonts,saveFont,deleteFont,persist,MARK,AUTH});
 })();

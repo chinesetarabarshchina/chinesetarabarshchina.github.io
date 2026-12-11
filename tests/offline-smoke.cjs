@@ -138,8 +138,9 @@ async function testOfflineEntitlements(){
   console.log('PASS: book page count is calculated locally for saved chapters');
   await page.locator('#book-page-input').fill(String(bookPages));await page.locator('#book-page-go').click();
   await page.locator('#text').getByText('PRIVATE SECOND').waitFor();
+  await until(page,()=>!document.getElementById('book-page-go').disabled);
   await page.locator('#book-page-input').fill('2');await page.locator('#book-page-go').click();
-  await page.locator('#text').getByText('PRIVATE FIRST').waitFor();await until(page,()=>document.querySelector('.page-controls input').value==='2');
+  await page.locator('#text').getByText('PRIVATE FIRST').waitFor();await until(page,()=>!document.getElementById('book-page-go').disabled&&document.querySelector('.page-controls input').value==='2');
   console.log('PASS: global page navigation jumps across chapter boundaries');
 
   await pagination.fill('2');await pagination.dispatchEvent('input');

@@ -20,7 +20,7 @@ let settings={...defaults};try{Object.assign(settings,JSON.parse(pref('offline-r
 function applySettings(preserve=false){
  const anchor=preserve&&active?paraIndex():null;
  settings.size=clamp(settings.size,20,14,40);settings.line=clamp(settings.line,1.75,1.2,2.4);settings.margin=clamp(settings.margin,20,8,40);settings.paragraph=clamp(settings.paragraph,1,.4,1.6);
- if(!Object.hasOwn(families,settings.family))settings.family='serif';
+ if(!Object.prototype.hasOwnProperty.call(families,settings.family))settings.family='serif';
  if(!['left','justify'].includes(settings.alignment))settings.alignment='left';
  if(!['light','sepia','dark','black'].includes(settings.theme))settings.theme='sepia';
  if(!['640','780','1000'].includes(String(settings.width)))settings.width='780';

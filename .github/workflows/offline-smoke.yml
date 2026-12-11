@@ -10,6 +10,9 @@ on:
       - 'sw.js'
       - 'index.html'
       - 'tests/offline-smoke.cjs'
+concurrency:
+  group: offline-${{ github.ref }}
+  cancel-in-progress: true
 permissions:
   contents: read
 jobs:
@@ -25,5 +28,5 @@ jobs:
           node --check offline-reader.js
           node --check sw.js
           npm install --no-save --ignore-scripts playwright@1.51.1
-          npx playwright install --with-deps chromium
+          if ! command -v google-chrome >/dev/null; then npx playwright install chromium; fi
           node tests/offline-smoke.cjs

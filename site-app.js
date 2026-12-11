@@ -995,8 +995,8 @@ async function adminFindLeaker(){
   out.innerHTML='<p>Текст скопирован из аккаунта:</p>'+html;
 }
 // запрет копирования в платных главах
-['copy','cut','contextmenu','dragstart','selectstart'].forEach(ev=>document.addEventListener(ev,e=>{
-  if(e.target&&e.target.closest&&e.target.closest('#chapter-content.protected')) e.preventDefault();
+['copy','cut','dragstart'].forEach(ev=>document.addEventListener(ev,e=>{
+  const c=document.querySelector('#chapter-content.protected'),s=window.getSelection();if(c&&(e.target?.closest?.('#chapter-content.protected')||(s?.anchorNode&&c.contains(s.anchorNode)))) e.preventDefault();
 },true));
 document.addEventListener('keydown',e=>{
   const _pc=document.querySelector('#chapter-content.protected');
@@ -1409,12 +1409,14 @@ function applyRS(preserve=false){
  if(pg){pg.mode(RS.mode==='horizontal',{para:a?.p||0,fraction:a?.f||0});if(pg.isEnabled()&&!pg.validLayout()){pg.mode(false);RS.mode='vertical';}}
  try{localStorage.setItem('rs',JSON.stringify(RS));}catch(_){}
  for(const [id,key] of Object.entries({'rs-mode':'mode','rs-weight':'weight','rs-brightness':'brightness','rs-margin':'margin','rs-align':'alignment','rs-family':'fontFamily','rs-line':'lineHeight','rs-size':'fontSize','rs-theme':'readerTheme','rs-paragraph':'paragraph'})){const e=document.getElementById(id);if(e)e.value=String(RS[key]);}
- const fv=document.getElementById('rs-fv');if(fv)fv.textContent=RS.fontSize+'px';
+ const fv=document.getElementById('rs-fv');if(fv)fv.textContent=RS.fontSize+' px';
+ for(const [id,v] of Object.entries({'rs-line-value':RS.lineHeight,'rs-weight-value':RS.weight,'rs-brightness-value':RS.brightness+'%','rs-margin-value':RS.margin+' px','rs-paragraph-value':RS.paragraph+' em'})){const e=document.getElementById(id);if(e)e.textContent=String(v);}
  if(a){if(pg?.isEnabled())pg.restore(a.p,a.f);else{const p=c.querySelector('p[data-p="'+a.p+'"]');if(p){const r=p.getBoundingClientRect();window.scrollTo(0,Math.max(0,r.top+window.scrollY+r.height*a.f-window.innerHeight*.25));}}flushReadPosition();}
 }
+function resetOnlineReaderSettings(){RS={fontSize:18,lineHeight:2.05,fontFamily:'serif',weight:400,brightness:100,margin:12,paragraph:1,alignment:'left',mode:'vertical',readerTheme:'site'};applyRS(true);}
 function bindReaderControls(){
  const fields={'rs-mode':'mode','rs-weight':'weight','rs-brightness':'brightness','rs-margin':'margin','rs-align':'alignment','rs-family':'fontFamily','rs-line':'lineHeight','rs-size':'fontSize','rs-theme':'readerTheme','rs-paragraph':'paragraph'};
- for(const [id,key] of Object.entries(fields)){const e=document.getElementById(id);if(e)e.onchange=()=>{RS[key]=['weight','margin','lineHeight','fontSize','paragraph','brightness'].includes(key)?Number(e.value):e.value;applyRS(true);};}
+ for(const [id,key] of Object.entries(fields)){const e=document.getElementById(id);if(e){if(e.type==='range')e.oninput=()=>{const o=document.getElementById(id+'-value');if(o)o.textContent=e.value+(key==='brightness'?'%':key==='margin'?' px':key==='paragraph'?' em':'');};e.onchange=()=>{RS[key]=['weight','margin','lineHeight','fontSize','paragraph','brightness'].includes(key)?Number(e.value):e.value;applyRS(true);};}}
 }
 function toggleReaderNight(){
   const isNight=_currentTheme==='dark'||_currentTheme==='night';
@@ -1425,6 +1427,85 @@ function toggleReaderNight(){
 function rsSize(d){ RS.fontSize=Math.min(74,Math.max(12,RS.fontSize+d)); applyRS(true); }
 function rsLH(v){ RS.lineHeight=v; applyRS(true); }
 function rsFF(v){ RS.fontFamily=v; applyRS(true); }
+
+// Account-bound online highlights. Store only coordinates, paragraph hash and user's note.
+let onlineNoteState=null,onlineNoteEpoch=0,onlineNotePending=null;
+const onNoteEl=id=>document.getElementById(id);
+function onNoteNode(tag,text,cls){const e=document.createElement(tag);if(text!=null)e.textContent=text;if(cls)e.className=cls;return e;}
+function onNoteButton(text,fn,primary=false){const e=onNoteNode('button',text,'reader-action'+(primary?' primary':''));e.type='button';e.addEventListener('click',fn);return e;}
+function onNoteHash(s){let h=2166136261;for(let i=0;i<s.length;i++){h^=s.charCodeAt(i);h=Math.imul(h,16777619);}return (h>>>0).toString(16).padStart(8,'0');}
+function onlineNotesReset(){
+ ++onlineNoteEpoch;onlineNoteState=null;onlineNotePending=null;
+ for(const id of ['online-note-editor','online-notes-panel']){const el=onNoteEl(id);if(el){el.hidden=true;el.replaceChildren();}}
+ const c=onNoteEl('chapter-content');if(c){for(const m of c.querySelectorAll('mark[data-note-color]'))m.replaceWith(...m.childNodes);c.normalize();}
+}
+function onlineNoteValid(st){return st&&onlineNoteState===st&&st.epoch===onlineNoteEpoch&&st.uid===(currentUser?.uid||null)&&document.getElementById('page-chapter')?.classList.contains('active')&&String(_posChapter?.chId)===st.chapter;}
+function onlineNoteAuth(el){el.replaceChildren(onNoteNode('h3','Личные заметки'),onNoteNode('p','Войдите или зарегистрируйтесь, чтобы сохранять выделения и заметки в своём аккаунте и открывать их с другого устройства.'));const a=onNoteNode('div',null,'reader-actions');a.append(onNoteButton('Войти',()=>openAuthModal('login'),true),onNoteButton('Регистрация',()=>openAuthModal('register')));el.append(a);}
+function onlineNoteParagraph(n){const p=n?.nodeType===1?n:n?.parentElement;return p?.closest('#chapter-content p[data-p]')||null;}
+function onlineNoteSelection(){
+ const st=onlineNoteState,s=window.getSelection();if(!onlineNoteValid(st)||!s||s.isCollapsed||s.rangeCount!==1)return null;
+ const r=s.getRangeAt(0),p=onlineNoteParagraph(r.startContainer),q=onlineNoteParagraph(r.endContainer);if(!p||p!==q)return null;
+ const a=document.createRange(),b=document.createRange();a.selectNodeContents(p);b.selectNodeContents(p);a.setEnd(r.startContainer,r.startOffset);b.setEnd(r.endContainer,r.endOffset);
+ const start=a.cloneContents().textContent.length,end=b.cloneContents().textContent.length,txt=p.textContent;
+ if(end<=start||end-start>10000||!txt.slice(start,end).trim())return null;
+ return {paragraph:Number(p.dataset.p),start_offset:start,end_offset:end,text_hash:onNoteHash(txt)};
+}
+function onlineNotePaint(st){
+ if(!onlineNoteValid(st))return;
+ const c=onNoteEl('chapter-content');
+ for(const m of c.querySelectorAll('mark[data-note-color]'))m.replaceWith(...m.childNodes);c.normalize();
+ for(const p of c.querySelectorAll('p[data-p]')){
+  const txt=p.textContent,hash=onNoteHash(txt),rows=st.rows.filter(n=>n.paragraph===Number(p.dataset.p)&&n.text_hash===hash&&n.end_offset<=txt.length);
+  if(!rows.length)continue;
+  const w=document.createTreeWalker(p,NodeFilter.SHOW_TEXT);let n,offset=0,parts=[];while(n=w.nextNode()){parts.push([n,offset]);offset+=n.length;}
+  for(const [t,o] of parts){const end=o+t.length,match=rows.filter(x=>x.start_offset<end&&x.end_offset>o);if(!match.length)continue;
+   const cuts=[0,t.length];for(const x of match)cuts.push(Math.max(0,x.start_offset-o),Math.min(t.length,x.end_offset-o));const points=[...new Set(cuts)].sort((a,b)=>a-b),f=document.createDocumentFragment();
+   for(let i=0;i<points.length-1;i++){const a=points[i],b=points[i+1],x=match.find(v=>v.start_offset<=o+a&&v.end_offset>=o+b);const text=t.data.slice(a,b);if(x){const m=onNoteNode('mark',text);m.dataset.noteColor=x.color;f.append(m);}else f.append(document.createTextNode(text));}t.replaceWith(f);
+  }
+ }
+}
+function onlineNoteList(st){
+ const panel=onNoteEl('online-notes-panel');if(!panel||!onlineNoteValid(st))return;
+ if(!st.uid){onlineNoteAuth(panel);return;}
+ panel.replaceChildren(onNoteNode('h3','Заметки к главе'),onNoteNode('p','Выделите фрагмент текста долгим нажатием. Заметки сохраняются в аккаунте.'));
+ if(st.error)panel.append(onNoteNode('p','Не удалось загрузить заметки. Проверьте интернет.'),onNoteButton('Повторить',()=>onlineNoteLoad(st)));
+ else if(!st.rows.length)panel.append(onNoteNode('p','В этой главе пока нет заметок.'));
+ for(const n of st.rows){
+  const row=onNoteNode('div',null,'online-note-row'),p=onNoteEl('chapter-content').querySelector('p[data-p="'+n.paragraph+'"]'),valid=p&&onNoteHash(p.textContent)===n.text_hash;
+  const text=valid?p.textContent.slice(n.start_offset,Math.min(n.end_offset,n.start_offset+180)):null;
+  row.append(onNoteNode('p',text?'«'+text+'»':'Фрагмент изменён в новой редакции главы.'),onNoteNode('p',n.note||'Выделение без заметки'));
+  const actions=onNoteNode('div',null,'reader-actions');
+  if(valid)actions.append(onNoteButton('К фрагменту',()=>{panel.hidden=true;const pg=setupOnlinePager();if(pg?.isEnabled())pg.restore(n.paragraph,0);else p.scrollIntoView({block:'center',behavior:'smooth'});}));
+  actions.append(onNoteButton('Изменить',()=>onlineNoteEdit(st,n,n)),onNoteButton('Удалить',async()=>{if(!onlineNoteValid(st)||!confirm('Удалить эту заметку?'))return;try{const r=await sb.from('reader_notes').delete().eq('id',n.id);if(r.error)throw r.error;if(onlineNoteValid(st))await onlineNoteLoad(st);}catch(_){if(onlineNoteValid(st))_alert('Не удалось удалить заметку.');}}));
+  row.append(actions);panel.append(row);
+ }
+}
+async function onlineNoteLoad(st){if(!onlineNoteValid(st)||!st.uid)return;try{const r=await sb.from('reader_notes').select('id,paragraph,start_offset,end_offset,text_hash,color,note,created_at').eq('chapter_id',st.chapter).eq('user_id',st.uid).order('created_at',{ascending:false}).limit(500);if(!onlineNoteValid(st))return;if(r.error)throw r.error;st.rows=Array.isArray(r.data)?r.data:[];st.error=false;onlineNotePaint(st);onlineNoteList(st);}catch(_){if(onlineNoteValid(st)){st.error=true;onlineNoteList(st);}}}
+function onlineNoteEdit(st,range,existing=null){
+ if(!onlineNoteValid(st))return;const el=onNoteEl('online-note-editor');if(!el)return;onlineNotePending=null;el.hidden=false;el.replaceChildren();
+ const close=()=>{el.hidden=true;el.replaceChildren();onlineNotePending=null;window.getSelection()?.removeAllRanges();};
+ if(!st.uid){onlineNoteAuth(el);el.append(onNoteButton('Закрыть',close));return;}
+ const title=onNoteNode('strong',existing?'Изменить заметку':'Сохранить выделение'),colors=onNoteNode('div',null,'note-colors'),area=onNoteNode('textarea');area.maxLength=1000;area.placeholder='Заметка (необязательно)';area.setAttribute('aria-label','Текст заметки');area.value=existing?.note||'';let color=existing?.color||'gold';
+ for(const [key,name] of [['gold','Жёлтый'],['rose','Розовый'],['mint','Зелёный'],['blue','Голубой']]){const b=onNoteNode('button');b.type='button';b.dataset.color=key;b.setAttribute('aria-label',name);b.setAttribute('aria-pressed',String(color===key));b.onclick=()=>{color=key;for(const x of colors.children)x.setAttribute('aria-pressed',String(x.dataset.color===color));};colors.append(b);}
+ const msg=onNoteNode('p','');msg.setAttribute('role','status');
+ const save=onNoteButton('Сохранить',async()=>{if(!onlineNoteValid(st)||save.disabled)return;save.disabled=true;msg.textContent='Сохраняем…';
+ try{const fields={color,note:area.value.trim()},r=existing?await sb.from('reader_notes').update(fields).eq('id',existing.id):await sb.from('reader_notes').insert({id:crypto.randomUUID(),chapter_id:st.chapter,...range,...fields});if(r.error)throw r.error;if(!onlineNoteValid(st))return;close();await onlineNoteLoad(st);}
+ catch(_){if(onlineNoteValid(st)){msg.textContent='Не удалось сохранить. Проверьте подключение и повторите.';save.disabled=false;}}},true);
+ const actions=onNoteNode('div',null,'reader-actions');actions.append(save,onNoteButton('Отмена',close));el.append(title,colors,area,msg,actions);
+}
+function onlineNotesStart(chapter){
+ const st={chapter,uid:currentUser?.uid||null,epoch:onlineNoteEpoch,rows:[],error:false};onlineNoteState=st;
+ const toggle=onNoteEl('online-notes-toggle');if(toggle)toggle.onclick=()=>{const panel=onNoteEl('online-notes-panel');if(!onlineNoteValid(st))return;panel.hidden=!panel.hidden;if(!panel.hidden){onlineNoteList(st);if(st.uid)onlineNoteLoad(st);}};
+ onlineNoteLoad(st);
+}
+document.addEventListener('selectionchange',()=>{
+ const st=onlineNoteState;if(!onlineNoteValid(st))return;const el=onNoteEl('online-note-editor');if(!el)return;
+ if(!el.hidden&&el.querySelector('textarea'))return;
+ const range=onlineNoteSelection();if(!range){if(onlineNotePending){el.hidden=true;el.replaceChildren();onlineNotePending=null;}return;}
+ onlineNotePending=range;el.hidden=false;el.replaceChildren();const btn=onNoteButton('Выделить / заметка',()=>onlineNoteEdit(st,range),true);
+ btn.addEventListener('pointerdown',e=>e.preventDefault());el.append(btn,onNoteButton('Закрыть',()=>{el.hidden=true;onlineNotePending=null;window.getSelection()?.removeAllRanges();}));
+ const typo=onNoteEl('typo-btn');if(typo&&typo.style.display==='block'){el.append(onNoteButton('Сообщить об опечатке',()=>{el.hidden=true;onlineNotePending=null;openTypoModal();}));typo.style.display='none';}
+});
 
 // ═══ CHAPTER READER ═══════════════════════════
 async function openChapter(bookId,chapIdx){
@@ -1441,6 +1522,7 @@ async function openChapter(bookId,chapIdx){
 let _chapterRequest=0;
 async function _openChapterInner(bookId,chapIdx){
   flushReadPosition();
+  onlineNotesReset();
   const request=++_chapterRequest,readerUid=currentUser?.uid||null;
   currentBookId=bookId; currentChapIdx=chapIdx;
   const b=getData('books',[]).find(x=>String(x.id)===String(bookId));
@@ -1457,18 +1539,18 @@ async function _openChapterInner(bookId,chapIdx){
     '<h2>'+esc(ch.title)+'</h2>'+
     '<p style="font-size:0.82rem;color:var(--muted)">'+esc(ch.date)+'<span id="ch-readtime"></span></p>'+
     (isAdmin?'<button class="btn-plain" style="margin-top:8px" onclick="adminEditChapterFromReader('+bookId+','+chapIdx+')">✎ Редактировать</button>':'')+
-    '<details class="reader-toolbar" style="display:block"><summary style="cursor:pointer">⚙ Настройки чтения</summary><div class="reader-options" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px;margin-top:12px">'+
+    '<details class="reader-toolbar"><summary><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/><circle cx="9" cy="6" r="2" fill="currentColor"/><circle cx="15" cy="12" r="2" fill="currentColor"/><circle cx="8" cy="18" r="2" fill="currentColor"/></svg>Настройки чтения</summary><div class="reader-options">'+
     '<label>Листание<select id="rs-mode"><option value="vertical">Вертикально</option><option value="horizontal">Горизонтально</option></select></label>'+
     '<label>Тема<select id="rs-theme"><option value="site">Как на сайте</option><option value="light">Светлая</option><option value="sepia">Сепия</option><option value="dark">Тёмная</option><option value="black">Чёрная</option></select></label>'+
     '<label>Шрифт<select id="rs-family"><option value="serif">Книжный</option><option value="sans">Arial</option><option value="system">Системный</option><option value="times">Times New Roman</option><option value="verdana">Verdana</option><option value="mono">Моноширинный</option></select></label>'+
-    '<label>Размер<input id="rs-size" type="number" min="12" max="74" step="1"></label>'+
-    '<label>Яркость страницы<input id="rs-brightness" type="range" min="50" max="100" step="5"></label>'+
-    '<label>Жирность<input id="rs-weight" type="range" min="400" max="700" step="100"></label>'+
-    '<label>Интервал<input id="rs-line" type="number" min="1" max="2.6" step="0.05"></label>'+
+    '<label>Размер текста<span class="reader-stepper"><button type="button" aria-label="Уменьшить шрифт" onclick="rsSize(-1)">−</button><output id="rs-fv"></output><button type="button" aria-label="Увеличить шрифт" onclick="rsSize(1)">+</button></span></label>'+
+    '<label><span class="reader-field-title">Яркость <output id="rs-brightness-value"></output></span><input id="rs-brightness" type="range" min="50" max="100" step="5"></label>'+
+    '<label><span class="reader-field-title">Жирность <output id="rs-weight-value"></output></span><input id="rs-weight" type="range" min="400" max="700" step="100"></label>'+
+    '<label><span class="reader-field-title">Межстрочный <output id="rs-line-value"></output></span><input id="rs-line" type="range" min="1" max="2.6" step="0.05"></label>'+
     '<label>Выравнивание<select id="rs-align"><option value="left">Слева</option><option value="justify">По ширине</option><option value="right">Справа</option></select></label>'+
-    '<label>Поля<input id="rs-margin" type="range" min="0" max="48" step="4"></label>'+
-    '<label>Абзацы<input id="rs-paragraph" type="range" min="0.4" max="1.6" step="0.2"></label>'+
-    '</div></details><button class="rtb-btn" onclick="shareChapter('+Number(bookId)+',\''+jsq(ch.id)+'\',\''+jsq(ch.title)+'\')">🔗 Поделиться</button>';
+    '<label><span class="reader-field-title">Поля <output id="rs-margin-value"></output></span><input id="rs-margin" type="range" min="0" max="48" step="4"></label>'+
+    '<label><span class="reader-field-title">Абзацы <output id="rs-paragraph-value"></output></span><input id="rs-paragraph" type="range" min="0.4" max="1.6" step="0.2"></label>'+
+    '</div><div class="reader-settings-bottom"><button type="button" class="reader-action" onclick="resetOnlineReaderSettings()">Сбросить</button><button type="button" class="reader-action primary" onclick="this.closest(\'details\').open=false">Готово</button></div></details><div class="reader-actions"><button type="button" class="reader-action" id="online-notes-toggle">Заметки</button><button class="reader-action" onclick="shareChapter('+Number(bookId)+',\''+jsq(ch.id)+'\',\''+jsq(ch.title)+'\')">Поделиться</button></div><section id="online-notes-panel" class="online-notes-panel" hidden></section><section id="online-note-editor" class="online-note-editor" hidden></section>';
   bindReaderControls();
   onlinePager?.mode(false);
 
@@ -1564,6 +1646,7 @@ async function _openChapterInner(bookId,chapIdx){
   }
   try{history.pushState({page:'chapter',bookId,chapIdx},'',chapterUrl(bookId,ch.id));}catch(_){}
   showPageRaw('chapter');
+  onlineNotesStart(String(ch.id));
   loadCommentsForChapter(key,bookId,ch.id);renderReactions(String(ch.id));
 }
 
@@ -1635,7 +1718,7 @@ function updateReadProgress(){
   bar.style.display='block'; bar.style.width=pct+'%';
 }
 function showPageRaw(name){
-  if(name!=='chapter'){flushReadPosition(true);onlinePager?.mode(false);++_chapterRequest;++_commentsLoadId;++_reactionLoadId;_reactChapterId=null;_posChapter=null;clearTimeout(_posTimer);}
+  if(name!=='chapter'){onlineNotesReset();flushReadPosition(true);onlinePager?.mode(false);++_chapterRequest;++_commentsLoadId;++_reactionLoadId;_reactChapterId=null;_posChapter=null;clearTimeout(_posTimer);}
   if(name!=='forum-thread'){++_forumLoadId;unsubForumPosts();_currentThreadId=null;_forumAttachFiles.reply=[];}
   if(name!=='profile'){resetAdminMfaSetup();const w=document.getElementById('translator-workspace');if(w){w.hidden=true;w.replaceChildren();}}
   if(name!=='admin')clearExtendedAdmin();
@@ -3836,7 +3919,7 @@ async function saveOfflineBook(bookId){
   guard();await L.reconcileBook(L.PUBLIC,{id:bookId,title:book.title,author:book.author,preview:paid},publicTarget);guard();
   if(privateCopy){await L.reconcileBook(owner,{id:bookId,title:book.title,author:book.author,preview:false},target);guard();}
   if(!target.length)throw new Error(preview?'Для сохранения этой книги сначала приобретите доступ и войдите в аккаунт.':'Нет опубликованных глав для сохранения.');
-  if('serviceWorker' in navigator){const reg=await navigator.serviceWorker.getRegistration();if(!reg?.active||!('caches' in window)||!(await caches.match('/offline.html'))||!(await caches.match('/offline-store.js?v=10'))||!(await caches.match('/offline-reader.js?v=10'))||!(await caches.match('/offline-reader.css?v=9')))throw new Error('Офлайн-приложение ещё не готово. Перезагрузите страницу и повторите.');}
+  if('serviceWorker' in navigator){const reg=await navigator.serviceWorker.getRegistration();if(!reg?.active||!('caches' in window)||!(await caches.match('/offline.html'))||!(await caches.match('/offline-store.js?v=10'))||!(await caches.match('/offline-reader.js?v=11'))||!(await caches.match('/offline-reader.css?v=10'))||!(await caches.match('/reader-controls.css?v=1')))throw new Error('Офлайн-приложение ещё не готово. Перезагрузите страницу и повторите.');}
   else throw new Error('Этот браузер не поддерживает офлайн-приложение.');
   await L.persist();guard();
   const existing=new Set((await L.chapters(owner,String(bookId))).map(c=>c.id));

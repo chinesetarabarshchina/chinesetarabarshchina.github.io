@@ -1,0 +1,29 @@
+name: Offline reader smoke test
+on:
+  push:
+    branches: [offline-library-v1]
+  pull_request:
+    paths:
+      - 'offline*'
+      - 'site-app.js'
+      - 'site-boot.js'
+      - 'sw.js'
+      - 'index.html'
+      - 'tests/offline-smoke.cjs'
+permissions:
+  contents: read
+jobs:
+  offline:
+    runs-on: ubuntu-latest
+    timeout-minutes: 7
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - run: |
+          node --check site-app.js
+          node --check site-boot.js
+          node --check offline-store.js
+          node --check offline-reader.js
+          node --check sw.js
+          npm install --no-save --ignore-scripts playwright@1.51.1
+          npx playwright install --with-deps chromium
+          node tests/offline-smoke.cjs

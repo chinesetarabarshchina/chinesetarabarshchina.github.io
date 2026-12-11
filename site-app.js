@@ -151,7 +151,7 @@ async function sbSelect(table, query=''){
   return sbFetch(table+'?'+query);
 }
 async function sbInsert(table, row){
-  return sbFetch(table+'?select=id,book_id,title,img,order,date,publish_at,created_at', {
+  return sbFetch(table+'?select=id,book_id,title,order,date,publish_at,created_at', {
     method:'POST',
     prefer:'return=representation',
     headers:{'Prefer':'return=representation'},
@@ -159,7 +159,7 @@ async function sbInsert(table, row){
   });
 }
 async function sbUpdate(table, row, eqField, eqVal){
-  const sel = table==='chapters' ? '&select=id,book_id,title,img,order,date,publish_at,created_at' : (table==='books' ? '&select='+BOOK_COLS : '');
+  const sel = table==='chapters' ? '&select=id,book_id,title,order,date,publish_at,created_at' : (table==='books' ? '&select='+BOOK_COLS : '');
   return sbFetch(table+'?'+eqField+'=eq.'+encodeURIComponent(eqVal)+sel, {
     method:'PATCH',
     prefer:'return=representation',
@@ -283,7 +283,7 @@ async function loadSiteData(){
     const fetchAllChapters=async()=>{
       const all=[],pageSize=500;
       for(let offset=0;offset<100000;offset+=pageSize){
-        const res=await safeFetch(SUPABASE_URL+'/rest/v1/chapters?select=id,book_id,title,img,order,date,publish_at,created_at&order=order,id&limit='+pageSize+'&offset='+offset);
+        const res=await safeFetch(SUPABASE_URL+'/rest/v1/chapters?select=id,book_id,title,order,date,publish_at,created_at&order=order,id&limit='+pageSize+'&offset='+offset);
         if(res.error)return {data:null,error:res.error};
         all.push(...res.data);
         if(res.data.length<pageSize)return {data:all,error:null};
@@ -2227,7 +2227,7 @@ async function adminEditChapterFromReader(bookId,chapIdx){
   renderAdminBooks(); renderAdminBlogList(); renderAdminComments(); renderAdminUsers(); loadAdminTexts();
   switchAdminTab('chapters');
   document.getElementById('admin-chapter-title').value=ch.title;
-  document.getElementById('admin-chapter-img').value=ch.img||'';
+  document.getElementById('admin-chapter-img').value='';
   document.getElementById('admin-chapter-publish').value=toLocalInput(ch.publish_at);
   editingChapterId=ch.id;
   document.getElementById('btn-cancel-edit').style.display='';
@@ -2241,7 +2241,7 @@ async function adminEditChapter(bookId,chapId){
   sel.value=String(bookId);
   renderAdminChapters();
   document.getElementById('admin-chapter-title').value=ch.title;
-  document.getElementById('admin-chapter-img').value=ch.img||'';
+  document.getElementById('admin-chapter-img').value='';
   document.getElementById('admin-chapter-publish').value=toLocalInput(ch.publish_at);
   editingChapterId=chapId;
   document.getElementById('btn-cancel-edit').style.display='';
@@ -2258,7 +2258,7 @@ async function loadChapterForEditor(id){
     if(request!==_editChapterRequest||String(editingChapterId)!==String(id))return;
     const d=Array.isArray(r.data)?r.data[0]:r.data;
     if(r.error||!d||d.text==='__NO_ACCESS__'||typeof d.text!=='string')throw new Error(r.error?.message||'Текст недоступен');
-    area.value=d.text;area.readOnly=false;area.placeholder='';_editChapterReady=true;if(btn)btn.disabled=false;
+    area.value=d.text;document.getElementById('admin-chapter-img').value=d.img||'';area.readOnly=false;area.placeholder='';_editChapterReady=true;if(btn)btn.disabled=false;
   }catch(e){if(request!==_editChapterRequest)return;area.placeholder='Не удалось загрузить текст. Откройте главу заново.';showMsg(document.getElementById('admin-chapters-msg'),e.message,'error');}
 }
 function adminCancelEdit(){
@@ -2354,7 +2354,7 @@ async function importDocxChapters(){
       const maxOrder=Number(res.data[0]?.order)||0,date=moscowDateLabel(),batchId=dmUuid();
       _docxBatch={parsed,bookId,uid,rows:parsed.map((ch,k)=>({id:'ch'+bookId+'-'+batchId+'-'+k,book_id:bookId,title:ch.title,text:ch.text,img:null,order:maxOrder+k+1,date})),confirmed:new Set()};
     }
-    const batch=_docxBatch,cols='id,book_id,title,img,order,date,publish_at,created_at';
+    const batch=_docxBatch,cols='id,book_id,title,order,date,publish_at,created_at';
     for(let i=0;i<batch.rows.length;i+=20){
       if(currentUser?.uid!==uid||_docxParsed!==parsed||Number(document.getElementById('admin-chapter-book').value)!==bookId)throw new Error('Импорт остановлен: изменился аккаунт, файл или произведение.');
       const chunk=batch.rows.slice(i,i+20).filter(x=>!batch.confirmed.has(x.id));

@@ -1388,16 +1388,32 @@ function _oldRenderChaptersList(bookId){
 }
 
 // ═══ READER SETTINGS ══════════════════════════
-function applyRS(){
-  const c=document.getElementById('chapter-content'); if(!c)return;
-  c.style.fontSize=RS.fontSize+'px';
-  c.style.lineHeight=RS.lineHeight;
-  c.style.fontFamily=RS.fontFamily==='sans'?'Arial,Helvetica,sans-serif':'EB Garamond,Georgia,serif';
-  c.querySelectorAll('p').forEach(p=>{ p.style.fontSize=RS.fontSize+'px'; p.style.lineHeight=RS.lineHeight; });
-  try{localStorage.setItem('rs',JSON.stringify(RS));}catch(_){}
-  document.querySelectorAll('[data-rs-lh]').forEach(b=>b.classList.toggle('on',parseFloat(b.getAttribute('data-rs-lh'))===RS.lineHeight));
-  document.querySelectorAll('[data-rs-ff]').forEach(b=>b.classList.toggle('on',b.getAttribute('data-rs-ff')===RS.fontFamily));
-  const fv=document.getElementById('rs-fv'); if(fv)fv.textContent=RS.fontSize+'px';
+let onlinePager=null;
+function setupOnlinePager(){if(!onlinePager&&window.ReaderPager){onlinePager=window.ReaderPager.attach(document.getElementById('chapter-content'),{onChange:()=>{updateReadProgress();flushReadPosition();},onEdge:d=>{const i=currentChapIdx+d;if(i>=0&&i<getChapters(currentBookId).length)openChapter(currentBookId,i);}});}return onlinePager;}
+const onlineFonts={serif:'EB Garamond,Georgia,serif',sans:'Arial,Helvetica,sans-serif',system:'system-ui,Roboto,sans-serif',times:'"Times New Roman",serif',verdana:'Verdana,sans-serif',mono:'monospace'};
+const onlineColors={light:['#fafafa','#252525'],sepia:['#f4ead5','#423526'],dark:['#201d1b','#eaded0'],black:['#000','#dedede']};
+function applyRS(preserve=false){
+ const c=document.getElementById('chapter-content');if(!c)return;
+ const pg=setupOnlinePager(),a=preserve&&_posChapter?currentReadAnchor():null;
+ const clamp=(v,d,min,max)=>Number.isFinite(Number(v))?Math.max(min,Math.min(max,Number(v))):d;
+ RS.fontSize=clamp(RS.fontSize,18,12,74);RS.lineHeight=clamp(RS.lineHeight,2.05,1,2.6);RS.weight=clamp(RS.weight,400,400,700);RS.margin=clamp(RS.margin,12,0,48);RS.paragraph=clamp(RS.paragraph,1,.4,1.6);
+ if(!Object.prototype.hasOwnProperty.call(onlineFonts,RS.fontFamily))RS.fontFamily='serif';
+ if(!['left','justify','right'].includes(RS.alignment))RS.alignment='justify';
+ if(!['vertical','horizontal'].includes(RS.mode))RS.mode='vertical';
+ if(!['site','light','sepia','dark','black'].includes(RS.readerTheme))RS.readerTheme='site';
+ c.style.fontSize=RS.fontSize+'px';c.style.lineHeight=RS.lineHeight;c.style.fontFamily=onlineFonts[RS.fontFamily];c.style.fontWeight=RS.weight;c.style.setProperty('--page-inset',RS.margin+'px');
+ c.style.paddingInline=RS.margin+'px';c.style.backgroundColor=onlineColors[RS.readerTheme]?.[0]||'';c.style.color=onlineColors[RS.readerTheme]?.[1]||'';
+ c.querySelectorAll('p').forEach(p=>{p.style.fontSize=RS.fontSize+'px';p.style.lineHeight=RS.lineHeight;p.style.textAlign=RS.alignment;p.style.marginBottom=RS.paragraph+'em';});
+ if(c.parentElement?.classList.contains('page-viewport'))c.parentElement.style.setProperty('--page-inset',RS.margin+'px');
+ if(pg){pg.mode(RS.mode==='horizontal',{para:a?.p||0,fraction:a?.f||0});}
+ try{localStorage.setItem('rs',JSON.stringify(RS));}catch(_){}
+ for(const [id,key] of Object.entries({'rs-mode':'mode','rs-weight':'weight','rs-margin':'margin','rs-align':'alignment','rs-family':'fontFamily','rs-line':'lineHeight','rs-size':'fontSize','rs-theme':'readerTheme','rs-paragraph':'paragraph'})){const e=document.getElementById(id);if(e)e.value=String(RS[key]);}
+ const fv=document.getElementById('rs-fv');if(fv)fv.textContent=RS.fontSize+'px';
+ if(a){if(pg?.isEnabled())pg.restore(a.p,a.f);else{const p=c.querySelector('p[data-p="'+a.p+'"]');if(p){const r=p.getBoundingClientRect();window.scrollTo(0,Math.max(0,r.top+window.scrollY+r.height*a.f-window.innerHeight*.25));}}flushReadPosition();}
+}
+function bindReaderControls(){
+ const fields={'rs-mode':'mode','rs-weight':'weight','rs-margin':'margin','rs-align':'alignment','rs-family':'fontFamily','rs-line':'lineHeight','rs-size':'fontSize','rs-theme':'readerTheme','rs-paragraph':'paragraph'};
+ for(const [id,key] of Object.entries(fields)){const e=document.getElementById(id);if(e)e.onchange=()=>{RS[key]=['weight','margin','lineHeight','fontSize','paragraph'].includes(key)?Number(e.value):e.value;applyRS(true);};}
 }
 function toggleReaderNight(){
   const isNight=_currentTheme==='dark'||_currentTheme==='night';
@@ -1405,9 +1421,9 @@ function toggleReaderNight(){
   else { try{localStorage.setItem('_dayTheme',_currentTheme);}catch(_){} setTheme('dark'); }
   const b=document.getElementById('rtb-night'); if(b) b.textContent=(_currentTheme==='dark'||_currentTheme==='night')?'☀ День':'🌙 Ночь';
 }
-function rsSize(d){ RS.fontSize=Math.min(36,Math.max(14,RS.fontSize+d)); applyRS(); }
-function rsLH(v){ RS.lineHeight=v; applyRS(); }
-function rsFF(v){ RS.fontFamily=v; applyRS(); }
+function rsSize(d){ RS.fontSize=Math.min(74,Math.max(12,RS.fontSize+d)); applyRS(true); }
+function rsLH(v){ RS.lineHeight=v; applyRS(true); }
+function rsFF(v){ RS.fontFamily=v; applyRS(true); }
 
 // ═══ CHAPTER READER ═══════════════════════════
 async function openChapter(bookId,chapIdx){
@@ -1440,28 +1456,19 @@ async function _openChapterInner(bookId,chapIdx){
     '<h2>'+esc(ch.title)+'</h2>'+
     '<p style="font-size:0.82rem;color:var(--muted)">'+esc(ch.date)+'<span id="ch-readtime"></span></p>'+
     (isAdmin?'<button class="btn-plain" style="margin-top:8px" onclick="adminEditChapterFromReader('+bookId+','+chapIdx+')">✎ Редактировать</button>':'')+
-    '<div class="reader-toolbar">'+
-      '<span class="rtb-label">Шрифт</span>'+
-      '<div class="rtb-group">'+
-        '<button class="rtb-btn" onclick="rsSize(-1)">A−</button>'+
-        '<span class="rtb-val" id="rs-fv">'+RS.fontSize+'px</span>'+
-        '<button class="rtb-btn" onclick="rsSize(+1)">A+</button>'+
-      '</div>'+
-      '<div class="rtb-group">'+
-        '<button class="rtb-btn" data-rs-ff="serif" onclick="rsFF(\'serif\')">С засечками</button>'+
-        '<button class="rtb-btn" data-rs-ff="sans" onclick="rsFF(\'sans\')">Без засечек</button>'+
-      '</div>'+
-      '<span class="rtb-label">Интервал</span>'+
-      '<div class="rtb-group">'+
-        '<button class="rtb-btn" data-rs-lh="1.6" onclick="rsLH(1.6)">Сжатый</button>'+
-        '<button class="rtb-btn" data-rs-lh="2.05" onclick="rsLH(2.05)">Обычный</button>'+
-        '<button class="rtb-btn" data-rs-lh="2.5" onclick="rsLH(2.5)">Широкий</button>'+
-      '</div>'+
-      '<div class="rtb-group">'+
-        '<button class="rtb-btn" id="rtb-night" onclick="toggleReaderNight()">'+((_currentTheme==='dark'||_currentTheme==='night')?'☀ День':'🌙 Ночь')+'</button>'+
-        '<button class="rtb-btn" onclick="shareChapter('+Number(bookId)+',\''+jsq(ch.id)+'\',\''+jsq(ch.title)+'\')">🔗 Поделиться</button>'+
-      '</div>'+
-    '</div>';
+    '<details class="reader-toolbar" style="display:block"><summary style="cursor:pointer">⚙ Настройки чтения</summary><div class="reader-options" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px;margin-top:12px">'+
+    '<label>Листание<select id="rs-mode"><option value="vertical">Вертикально</option><option value="horizontal">Горизонтально</option></select></label>'+
+    '<label>Тема<select id="rs-theme"><option value="site">Как на сайте</option><option value="light">Светлая</option><option value="sepia">Сепия</option><option value="dark">Тёмная</option><option value="black">Чёрная</option></select></label>'+
+    '<label>Шрифт<select id="rs-family"><option value="serif">Книжный</option><option value="sans">Arial</option><option value="system">Системный</option><option value="times">Times New Roman</option><option value="verdana">Verdana</option><option value="mono">Моноширинный</option></select></label>'+
+    '<label>Размер<input id="rs-size" type="number" min="12" max="74" step="1"></label>'+
+    '<label>Жирность<input id="rs-weight" type="range" min="400" max="700" step="100"></label>'+
+    '<label>Интервал<input id="rs-line" type="number" min="1" max="2.6" step="0.05"></label>'+
+    '<label>Выравнивание<select id="rs-align"><option value="left">Слева</option><option value="justify">По ширине</option><option value="right">Справа</option></select></label>'+
+    '<label>Поля<input id="rs-margin" type="range" min="0" max="48" step="4"></label>'+
+    '<label>Абзацы<input id="rs-paragraph" type="range" min="0.4" max="1.6" step="0.2"></label>'+
+    '</div></details><button class="rtb-btn" onclick="shareChapter('+Number(bookId)+',\''+jsq(ch.id)+'\',\''+jsq(ch.title)+'\')">🔗 Поделиться</button>';
+  bindReaderControls();
+  onlinePager?.mode(false);
 
   // Загружаем полный текст главы (доступно всем — anon RLS должна разрешать SELECT)
   document.getElementById('chapter-content').innerHTML='<p style="color:var(--muted)">Загрузка...</p>';
@@ -1578,6 +1585,7 @@ function currentParaIdx(){
   return idx;
 }
 function currentReadAnchor(){
+ if(onlinePager?.isEnabled()){const a=onlinePager.anchor();return {p:a.para,f:a.fraction};}
  const p=currentParaIdx(),el=document.querySelector('#chapter-content p[data-p="'+p+'"]');
  const r=el?.getBoundingClientRect();return {p,f:r&&r.height>0?Math.max(0,Math.min(.99,(window.innerHeight*.25-r.top)/r.height)):0};
 }
@@ -1593,7 +1601,7 @@ function flushReadPosition(send=false){
 }
 function saveReadPosThrottled(){flushReadPosition();}
 function restoreReadPos(bookId,chId){
- const anchor=readAnchor(bookId,chId);if(!anchor){_posRestoring=false;return;}
+ const anchor=readAnchor(bookId,chId);if(onlinePager&&RS.mode==='horizontal'){onlinePager.mode(true,{para:anchor?.p||0,fraction:anchor?.f||0});_posRestoring=false;return;}if(!anchor){_posRestoring=false;return;}
  const p=Number(anchor.p)||0,f=Math.max(0,Math.min(.99,Number(anchor.f)||0));
  if(!p&&!f){_posRestoring=false;return;}
  const el=document.querySelector('#chapter-content p[data-p="'+p+'"]');if(!el){_posRestoring=false;return;}
@@ -1625,7 +1633,7 @@ function updateReadProgress(){
   bar.style.display='block'; bar.style.width=pct+'%';
 }
 function showPageRaw(name){
-  if(name!=='chapter'){flushReadPosition(true);++_chapterRequest;++_commentsLoadId;++_reactionLoadId;_reactChapterId=null;_posChapter=null;clearTimeout(_posTimer);}
+  if(name!=='chapter'){flushReadPosition(true);onlinePager?.mode(false);++_chapterRequest;++_commentsLoadId;++_reactionLoadId;_reactChapterId=null;_posChapter=null;clearTimeout(_posTimer);}
   if(name!=='forum-thread'){++_forumLoadId;unsubForumPosts();_currentThreadId=null;_forumAttachFiles.reply=[];}
   if(name!=='profile'){resetAdminMfaSetup();const w=document.getElementById('translator-workspace');if(w){w.hidden=true;w.replaceChildren();}}
   if(name!=='admin')clearExtendedAdmin();
@@ -3822,7 +3830,7 @@ async function saveOfflineBook(bookId){
   const n=Number(book.free_chapters);
   const target=(preview?published.slice(0,Number.isSafeInteger(n)&&n>0?n:0):published).map((c,rank)=>({...c,rank}));
   if(!target.length)throw new Error(preview?'Для сохранения этой книги сначала приобретите доступ и войдите в аккаунт.':'Нет опубликованных глав для сохранения.');
-  if('serviceWorker' in navigator){const reg=await navigator.serviceWorker.getRegistration();if(!reg?.active||!('caches' in window)||!(await caches.match('/offline.html'))||!(await caches.match('/offline-store.js?v=4'))||!(await caches.match('/offline-reader.js?v=4'))||!(await caches.match('/offline-reader.css?v=4')))throw new Error('Офлайн-приложение ещё не готово. Перезагрузите страницу и повторите.');}
+  if('serviceWorker' in navigator){const reg=await navigator.serviceWorker.getRegistration();if(!reg?.active||!('caches' in window)||!(await caches.match('/offline.html'))||!(await caches.match('/offline-store.js?v=5'))||!(await caches.match('/offline-reader.js?v=5'))||!(await caches.match('/offline-reader.css?v=5')))throw new Error('Офлайн-приложение ещё не готово. Перезагрузите страницу и повторите.');}
   else throw new Error('Этот браузер не поддерживает офлайн-приложение.');
   await L.persist();guard();
   const existing=new Set((await L.chapters(owner,String(bookId))).map(c=>c.id));

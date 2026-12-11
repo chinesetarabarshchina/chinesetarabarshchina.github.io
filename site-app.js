@@ -3715,15 +3715,36 @@ async function offlineRpc(chId,token){
   if(!res.ok){const m=String(data?.message||'');if(m.includes('rate_limited'))throw new Error('Достигнут серверный лимит. Уже сохранённые главы доступны. Продолжите загрузку после восстановления лимита (30 глав за 10 минут, 300 за сутки).');if(/no_access|not_published/.test(m))throw new Error('Доступ к главе не подтверждён сервером.');throw new Error('Сервер не выдал главу. Проверьте подключение и повторите.');}
   const row=Array.isArray(data)?data[0]:data;
   if(!row||typeof row.text!=='string'||!row.text.trim()||row.text==='__NO_ACCESS__')throw new Error('Сервер не подтвердил доступ к главе.');
-  return row.text;
+  return {text:row.text,img:row.img};
  }finally{clearTimeout(timer);}
+}
+// Save raster images only; no external SVG, HTML, cookies or authenticated fetches.
+async function offlineImage(value){
+ const L=window.OfflineLibrary;
+ if(!value)return '';
+ const local=L.safeImage(value);
+ if(local)return local;
+ let url;try{url=new URL(value);}catch(_){return '';}
+ if(url.protocol!=='https:'||url.username||url.password)return '';
+ const ctrl=new AbortController(),timer=setTimeout(()=>ctrl.abort(),12000);
+ try{
+  const res=await fetch(url.href,{mode:'cors',credentials:'omit',cache:'no-store',redirect:'error',referrerPolicy:'no-referrer',signal:ctrl.signal});
+  const mime=(res.headers.get('content-type')||'').split(';')[0].toLowerCase();
+  if(!res.ok||!/^image\/(?:png|jpeg|gif|webp)$/.test(mime)||Number(res.headers.get('content-length'))>8000000)return '';
+  const reader=res.body?.getReader();if(!reader)return '';
+  const chunks=[];let total=0;
+  try{while(true){const {done,value}=await reader.read();if(done)break;total+=value.byteLength;if(total>8000000){await reader.cancel();return '';}chunks.push(value);}}finally{reader.releaseLock();}
+  const blob=new Blob(chunks,{type:mime});
+  const data=await new Promise((ok,fail)=>{const fr=new FileReader();fr.onload=()=>ok(fr.result);fr.onerror=()=>fail(fr.error);fr.readAsDataURL(blob);});
+  return L.safeImage(data);
+ }catch(_){return '';}finally{clearTimeout(timer);}
 }
 async function saveOfflineBook(bookId){
  if(offlineDownloadBusy)return;
  const L=window.OfflineLibrary;if(!L||!window.indexedDB||!crypto.subtle){_alert('Офлайн-хранилище недоступно. Откройте сайт в Safari или Chrome.');return;}
  if(!navigator.onLine){_alert('Для сохранения новых глав нужно подключение к интернету.');return;}
  const startUid=currentUser?.uid||null;
- let owner=L.PUBLIC,token=SUPABASE_ANON_KEY,privateCopy=false,saved=0;
+ let owner=L.PUBLIC,token=SUPABASE_ANON_KEY,privateCopy=false,saved=0,imagesMissed=0;
  const guard=()=>{if((currentUser?.uid||null)!==startUid||(privateCopy&&L.identity()?.scope!==owner))throw new Error('Аккаунт изменился. Загрузка остановлена.');};
  const btn=document.getElementById('offline-save-btn');
  offlineDownloadBusy=true;if(btn)btn.disabled=true;
@@ -3759,7 +3780,7 @@ async function saveOfflineBook(bookId){
   const n=Number(book.free_chapters);
   const target=(preview?published.slice(0,Number.isSafeInteger(n)&&n>0?n:0):published).map((c,rank)=>({...c,rank}));
   if(!target.length)throw new Error(preview?'Для сохранения этой книги сначала приобретите доступ и войдите в аккаунт.':'Нет опубликованных глав для сохранения.');
-  if('serviceWorker' in navigator){const reg=await navigator.serviceWorker.getRegistration();if(!reg?.active||!('caches' in window)||!(await caches.match('/offline.html'))||!(await caches.match('/offline-store.js?v=1'))||!(await caches.match('/offline-reader.js?v=1'))||!(await caches.match('/offline-reader.css?v=1')))throw new Error('Офлайн-приложение ещё не готово. Перезагрузите страницу и повторите.');}
+  if('serviceWorker' in navigator){const reg=await navigator.serviceWorker.getRegistration();if(!reg?.active||!('caches' in window)||!(await caches.match('/offline.html'))||!(await caches.match('/offline-store.js?v=2'))||!(await caches.match('/offline-reader.js?v=2'))||!(await caches.match('/offline-reader.css?v=2')))throw new Error('Офлайн-приложение ещё не готово. Перезагрузите страницу и повторите.');}
   else throw new Error('Этот браузер не поддерживает офлайн-приложение.');
   await L.persist();guard();
   const existing=new Set((await L.chapters(owner,String(bookId))).map(c=>c.id));
@@ -3769,11 +3790,12 @@ async function saveOfflineBook(bookId){
   // Existing rate limits stay intact: do not parallelize or retry access/rate errors.
   for(const c of missing){
     guard();offlineStatus(bookId,'Сохранено '+saved+' из '+target.length+' глав…');
-    let plain=await offlineRpc(c.id,token);guard();
+    const full=await offlineRpc(c.id,token);guard();
+    let plain=full.text;const image=await offlineImage(full.img);guard();if(full.img&&!image)imagesMissed++;
     if(privateCopy){const wm=wmEncode(String(startUid).replace(/-/g,''));plain=plain.split('\n\n').map((p,i)=>i%4===0?p+wm:p).join('\n\n');}
-    await L.save(owner,{id:bookId,title:book.title,author:book.author,total:target.length,preview},c,plain);guard();saved++;
+    await L.save(owner,{id:bookId,title:book.title,author:book.author,total:target.length,preview},c,plain,image);guard();saved++;
   }
-  offlineStatus(bookId,'Готово: '+saved+' глав. Теперь можно читать без интернета.');
+  offlineStatus(bookId,'Готово: '+saved+' глав. Теперь можно читать без интернета.'+(imagesMissed?' Не удалось сохранить иллюстрации: '+imagesMissed+'.':''));
  }catch(e){const msg=e?.message||'Ошибка загрузки';offlineStatus(bookId,(saved?'Сохранено '+saved+' гл. · ':'')+msg);if(!document.getElementById('offline-save-status')||String(currentBookId)!==String(bookId))_alert(msg);}
  finally{offlineDownloadBusy=false;if(btn)btn.disabled=false;const now=document.getElementById('offline-save-btn');if(now)now.disabled=false;}
 }

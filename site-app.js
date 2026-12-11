@@ -610,10 +610,10 @@ function readerLocalMap(base){try{const data=JSON.parse(localStorage.getItem(rea
 async function sendReaderPosition(uid,bookId,entry){
  if(!uid||currentUser?.uid!==uid||!entry?.ch)return false;
  try{
-  const {data,error}=await sb.rpc('save_reader_position',{p_book_id:Number(bookId),p_chapter_id:String(entry.ch),p_para:Math.max(0,Math.min(1000000,Math.floor(Number(entry.p)||0))),p_at:Math.floor(Number(entry.t)||Date.now())});
+  const {data,error}=await sb.rpc('save_reader_position_exact',{p_book_id:Number(bookId),p_chapter_id:String(entry.ch),p_para:Math.max(0,Math.min(1000000,Math.floor(Number(entry.p)||0))),p_at:Math.floor(Number(entry.t)||Date.now()),p_fraction:Math.round(Math.max(0,Math.min(.99,Number(entry.f)||0))*10000)/10000});
   if(error||!data||currentUser?.uid!==uid)return false;
   const rp=getRP(),key='pos_'+bookId,remote=data[key];
-  if(remote&&Number(remote.t)>=Number(rp[key]?.t||0)){const local=rp[key];rp[key]=Number(remote.t)===Number(local?.t)&&remote.ch===local?.ch&&Number(remote.p)===Number(local?.p)?{...remote,f:local.f||0}:remote;rp['last_'+bookId]=data['last_'+bookId];}
+  if(remote&&Number(remote.t)>=Number(rp[key]?.t||0)){rp[key]=remote;rp['last_'+bookId]=data['last_'+bookId];}
   rp[bookId]=Math.max(Number(rp[bookId])||0,Number(data[bookId])||0);_cache['rp']=rp;
   return true;
  }catch(_){return false;}

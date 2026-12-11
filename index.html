@@ -1470,6 +1470,7 @@
     <a onclick="showSection('about');closeBurger()" id="nav-about">О проекте</a>
     <a onclick="showSection('support');closeBurger()" id="nav-support" style="color:var(--gold)">✦ Ранний доступ</a>
     <a onclick="showSection('saved');closeBurger()" id="nav-saved">Сохранённое</a>
+    <a href="offline.html">Офлайн-библиотека</a>
     <a onclick="installApp();closeBurger()" class="install-link" style="display:none">📲 Приложение</a>
     <a onclick="showSection('forum');closeBurger()" id="nav-forum">Форум</a>
     <a href="#messages" onclick="event.preventDefault();openPrivateChat()" id="nav-dm">Сообщения <span class="dm-count" data-dm-count hidden></span></a>
@@ -1673,6 +1674,7 @@
       <a href="#analytics-settings" onclick="event.preventDefault();openAnalyticsSettings()">Настройки статистики</a>
       <a href="mailto:chinesetarabarshchina@gmail.com" class="sup-link">Поддержка: chinesetarabarshchina@gmail.com</a>
       <a onclick="showSection('saved')">Сохранённое</a>
+      <a href="offline.html">Офлайн-библиотека</a>
       <a onclick="installApp()" class="install-link" style="display:none;color:var(--gold)">📲 Установить приложение</a>
     </div>
   </footer>
@@ -2161,7 +2163,8 @@
 </div>
 
 <!-- Supabase SDK -->
-<script src="site-boot.js?v=20261211-12" defer></script>
+<script src="offline-store.js?v=2" defer></script>
+<script src="site-boot.js?v=20261211-14" defer></script>
 
 <!-- ══════════════ TYPO MODAL ══════════════ -->
 <div class="modal-overlay" id="typo-modal" onclick="if(event.target===this)closeTypoModal()">

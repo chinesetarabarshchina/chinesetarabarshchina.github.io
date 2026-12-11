@@ -1,0 +1,80 @@
+// Isolated browser smoke test: no connection to Supabase, no real accounts or books.
+const assert=require('node:assert/strict');
+const fs=require('node:fs');
+const http=require('node:http');
+const path=require('node:path');
+const {chromium}=require('playwright');
+const root=path.resolve(__dirname,'..');
+const mime={'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.json':'application/json','.webmanifest':'application/manifest+json','.png':'image/png'};
+let serverOffline=false;
+const server=http.createServer((req,res)=>{
+ if(serverOffline){res.writeHead(503,{'Cache-Control':'no-store'});res.end('Offline fixture');return;}
+ const url=new URL(req.url,'http://127.0.0.1');
+ const file=path.resolve(root,'.'+(url.pathname==='/'?'/index.html':url.pathname));
+ if(!file.startsWith(root+path.sep)||!fs.existsSync(file)||!fs.statSync(file).isFile()){res.writeHead(404);res.end();return;}
+ res.setHeader('content-type',mime[path.extname(file)]||'application/octet-stream');
+ fs.createReadStream(file).pipe(res);
+});
+(async()=>{
+ await new Promise(r=>server.listen(0,'127.0.0.1',r));
+ let browser;
+ try{
+  browser=await chromium.launch({headless:true,...(fs.existsSync('/usr/bin/google-chrome')?{executablePath:'/usr/bin/google-chrome'}:{})});
+  const context=await browser.newContext();
+  const origin='http://127.0.0.1:'+server.address().port;
+  const page=await context.newPage();
+  await page.goto(origin+'/offline.html');
+  await page.evaluate(async()=>{
+    await navigator.serviceWorker.register('/sw.js');
+    await navigator.serviceWorker.ready;
+    if(!navigator.serviceWorker.controller)await new Promise((ok,fail)=>{
+      const timer=setTimeout(()=>fail(new Error('SW control timeout')),15000);
+      navigator.serviceWorker.addEventListener('controllerchange',()=>{clearTimeout(timer);ok();},{once:true});
+    });
+  });
+  const result=await page.evaluate(async()=>{
+   const L=window.OfflineLibrary,uid='11111111-1111-4111-8111-111111111111';
+   const pub={id:1,title:'Public fixture',author:'Test',total:1};
+   await L.save(L.PUBLIC,pub,{id:'free',title:'Free chapter',rank:0},'FREE <img src=x onerror=alert(1)>');
+   localStorage.setItem(L.AUTH,JSON.stringify({user:{id:uid}}));
+   const scope=L.beginPrivate(uid),b={id:2,title:'Private fixture',author:'Test',total:3};
+   const png='data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZsAAAAASUVORK5CYII=';
+   await L.save(scope,b,{id:'two',title:'Chapter 2',rank:1},'PRIVATE SECOND',png);
+   await L.setPosition(L.PUBLIC,1,'free',0,4);
+   await L.save(scope,b,{id:'one',title:'Chapter 1',rank:0},'PRIVATE FIRST');
+   await L.setPosition(scope,2,'two',0);
+   const request=r=>new Promise((ok,fail)=>{r.onsuccess=()=>ok(r.result);r.onerror=()=>fail(r.error);});
+   const db=await request(indexedDB.open('tarabar-offline-v1',1));
+   const record=await request(db.transaction('chapters').objectStore('chapters').get([scope,'2','two']));
+   const key=await request(db.transaction('keys').objectStore('keys').get(scope));
+   db.close();
+   const ch=await L.read(scope,2,'two');return {scope,ids:(await L.chapters(scope,2)).map(c=>c.id),text:ch.text,image:ch.image,plaintext:typeof record.text==='string'||typeof record.image==='string',cipher:record.cipher.byteLength>0,extractable:key.extractable,public:(await L.read(L.PUBLIC,1,'free')).text,unsafeImage:L.safeImage('data:image/svg+xml;base64,PHN2Zz4='),position:(await L.position(L.PUBLIC,1)).para};
+  });
+  assert.deepEqual(result.ids,['one','two']);assert.equal(result.text,'PRIVATE SECOND');assert.equal(result.plaintext,false);assert.equal(result.cipher,true);assert.equal(result.extractable,false);assert.match(result.public,/FREE/);assert.match(result.image,/^data:image\/png/);assert.equal(result.unsafeImage,'');assert.equal(result.position,4);
+  console.log('PASS: encrypted private text, public text, ordering, partial book, non-exportable key');
+  serverOffline=true;
+  await context.setOffline(true);
+  await page.goto(origin+'/?source=app');
+  await page.getByRole('heading',{name:'Офлайн-библиотека'}).waitFor({timeout:15000}).catch(async e=>{console.error('Offline launch URL:',page.url(),'body:',(await page.locator('body').innerText()).slice(0,500));throw e;});
+  await page.locator('.book').filter({hasText:'Private fixture'}).getByRole('button',{name:'Продолжить чтение'}).click();
+  await page.locator('#text').getByText('PRIVATE SECOND').waitFor();await page.locator('#text img').waitFor();assert.match(await page.locator('#text img').getAttribute('src'),/^data:image\/png/);
+  await page.getByRole('button',{name:'← Предыдущая'}).click();
+  await page.locator('#text').getByText('PRIVATE FIRST').waitFor();
+  console.log('PASS: cold offline navigation, resume chapter, previous chapter');
+  const second=await context.newPage();await second.goto(origin+'/offline.html');
+  await second.evaluate(()=>{
+    const L=window.OfflineLibrary;localStorage.setItem(L.AUTH,JSON.stringify({user:{id:'22222222-2222-4222-8222-222222222222'}}));L.invalidate('22222222-2222-4222-8222-222222222222');
+  });
+  await page.waitForFunction(()=>document.getElementById('reader').hidden&&document.getElementById('text').textContent==='');
+  const blocked=await second.evaluate(async scope=>{try{await window.OfflineLibrary.read(scope,2,'one');return false;}catch(_){return true;}},result.scope);
+  assert.equal(blocked,true);
+  assert.equal(await second.evaluate(async()=>!!(await window.OfflineLibrary.position(window.OfflineLibrary.PUBLIC,1))),false);
+  await second.locator('.book').filter({hasText:'Public fixture'}).getByRole('button',{name:'Продолжить чтение'}).click();
+  await second.locator('#text').getByText(/FREE <img/).waitFor();
+  assert.equal(await second.locator('#text img').count(),0);
+  console.log('PASS: cross-tab account switch closes paid reader; public remains; public position is isolated; HTML is literal text; safe image rendered');
+  const cached=await second.evaluate(async()=>{const out=[];for(const k of await caches.keys())for(const req of await(await caches.open(k)).keys())out.push(new URL(req.url).pathname);return out;});
+  assert.ok(cached.includes('/offline.html'));assert.ok(!cached.includes('/pay.html'));assert.ok(cached.every(p=>!p.includes('/rest/v1/')));
+  console.log('PASS: only static shell cached, no payment or REST responses');
+ }finally{if(browser)await browser.close();await new Promise(r=>server.close(r));}
+})().catch(e=>{console.error(e);process.exitCode=1;});

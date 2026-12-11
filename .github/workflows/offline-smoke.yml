@@ -38,6 +38,7 @@ jobs:
           node tests/offline-smoke.cjs
           npx playwright install --with-deps webkit
           node tests/reader-mobile.cjs
+          sudo apt-get install -y poppler-utils
           pdfinfo /tmp/reader-guide-build/reader-guide.pdf
           node -e "const fs=require('fs');const p=fs.readFileSync('/tmp/reader-guide-build/reader-guide.pdf');console.log('PDF_BYTES:'+p.length);const b=p.toString('base64');for(let i=0;i<b.length;i+=120)console.log('GUIDEB64:'+b.slice(i,i+120));console.log('GUIDE_END')"
           pdftoppm -scale-to 560 -jpeg -jpegopt quality=75 /tmp/reader-guide-build/reader-guide.pdf /tmp/reader-guide-build/preview

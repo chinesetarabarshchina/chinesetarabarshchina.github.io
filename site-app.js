@@ -513,6 +513,7 @@ async function logout(){
   clearStoredSession();
   clearTimeout(_posDbTimer);clearTimeout(_posTimer);_posChapter=null;_replyNotifs=[];_notifs=[];closeAccessModal();
   currentUser=null; _cache['subs']=[]; _cache['rp']={};_cache['access']=[];_cache['access_uid']=null;
+  dmAuthChanged('');resetNotifIdentity();
   renderNav(); showAdminBars(false); renderSaved(); renderWorksGrid();
   const fbtn=document.getElementById('forum-new-btn'); if(fbtn)fbtn.style.display='none';
   showPage('main'); showSection('home');
@@ -1638,16 +1639,17 @@ function renderNav(){
     '<button class="theme-toggle" onclick="toggleTheme(\'theme-dropdown-mob\')">'+cur.icon+'<span class="th-lbl"> Тема</span></button>'+
     '<div class="theme-dropdown" id="theme-dropdown-mob">'+ddOptions+'</div>'+
   '</div>';
+  const bell='<button class="btn-auth" onclick="openNotifModal()" style="position:relative;font-size:1.1rem;padding:7px 12px;" title="Уведомления">🔔<span data-notif-badge style="display:none;position:absolute;top:2px;right:2px;background:var(--red);color:#fff;font-size:0.6rem;border-radius:50%;width:14px;height:14px;line-height:14px;text-align:center"></span></button>';
   let h='',hm='';
   if(!currentUser){
-    h=tb+'<button class="btn-auth" onclick="openAuthModal(\'login\')">Войти</button>'+
+    h=tb+bell+'<button class="btn-auth" onclick="openAuthModal(\'login\')">Войти</button>'+
       '<button class="btn-auth primary" onclick="openAuthModal(\'register\')">Регистрация</button>';
-    hm=tbm+'<button class="btn-auth" onclick="openAuthModal(\'login\');closeBurger()">Войти</button>'+
+    hm=tbm+bell+'<button class="btn-auth" onclick="openAuthModal(\'login\');closeBurger()">Войти</button>'+
       '<button class="btn-auth primary" onclick="openAuthModal(\'register\');closeBurger()">Рег.</button>';
   } else {
     const av=safeImg(currentUser.avatar)?'<img src="'+safeImg(currentUser.avatar)+'">':esc((currentUser.nickname||currentUser.email||'?')[0].toUpperCase());
     const adm=currentUser.role==='admin'?'<button class="btn-auth gold-btn" onclick="showPage(\'admin\');initAdminPage()">Админ</button>':'';
-    const bell='<button class="btn-auth" onclick="openNotifModal()" style="position:relative;font-size:1.1rem;padding:7px 12px;" title="Уведомления">🔔<span id="notif-badge" style="display:none;position:absolute;top:2px;right:2px;background:var(--red);color:#fff;font-size:0.6rem;border-radius:50%;width:14px;height:14px;line-height:14px;text-align:center"></span></button>';
+
     const stats='<button class="btn-auth" onclick="openStatsModal()" style="font-size:1.1rem;padding:7px 12px;" title="Статистика">📊</button>';
     const chip='<div class="user-chip" onclick="showPage(\'profile\');renderProfile();closeBurger()">'+
       '<div class="user-avatar">'+av+'</div>'+
@@ -1655,6 +1657,7 @@ function renderNav(){
     h=tb+adm+bell+stats+chip; hm=tbm+adm+bell+stats+chip;
   }
   area.innerHTML=h; if(mob)mob.innerHTML=hm;
+  renderNotifBadge();
 }
 
 // ═══ WORKS GRID ═══════════════════════════════
@@ -3110,10 +3113,31 @@ function chapterNotifSeen(uid){
   localStorage.setItem(key,String(seen));
   return seen;
 }
-let _replyNotifs=[];
+let _replyNotifs=[],_notifCount=0,_notifOwner=null,_notifSeq=0;
+function renderNotifBadge(){
+  const account=dmIdentity(),uid=currentUser?.uid||null;
+  const chapters=uid&&uid===account&&_notifOwner===uid?_notifCount:0;
+  const unread=dmUnreadCount(),total=chapters+unread;
+  document.querySelectorAll('[data-notif-badge]').forEach(badge=>{
+    badge.textContent=total>9?'9+':String(total);
+    badge.style.display=total>0?'block':'none';
+    badge.setAttribute('aria-label',total+' непрочитанных уведомлений');
+  });
+  const label=document.getElementById('notif-dm-label');
+  if(label)label.textContent=unread>0?'Непрочитанных сообщений: '+unread:'Открыть личные сообщения';
+}
+function openMessagesFromNotifications(){
+  document.getElementById('notif-modal').classList.remove('active');
+  openPrivateChat();
+}
+function resetNotifIdentity(){
+  ++_notifSeq;_notifCount=0;_notifOwner=null;_notifs=[];_replyNotifs=[];
+  document.getElementById('notif-modal')?.classList.remove('active');
+  const body=document.getElementById('notif-body');if(body)body.replaceChildren();
+}
 async function loadNotifs(){
   if(!currentUser)return;
-  const uid=currentUser.uid;
+  const uid=currentUser.uid,seq=++_notifSeq;
   let newCh=0,newRep=0;
   try{
     const allChaps=getData('chapters',[]).filter(c=>!isScheduled(c));
@@ -3129,7 +3153,7 @@ async function loadNotifs(){
   try{
     const {data:reps,error}=await sb.from('comments').select('id,nickname,text,book_id,chapter_id,created_at,reply_to_text')
       .eq('reply_to_uid',uid).order('created_at',{ascending:false}).limit(20);
-    if(currentUser?.uid!==uid)return;
+    if(currentUser?.uid!==uid||dmIdentity()!==uid||seq!==_notifSeq)return;
     if(!error){
       _replyNotifs=reps||[];
       const repSeenKey='notif_rep_seen_'+uid;
@@ -3138,22 +3162,24 @@ async function loadNotifs(){
       newRep=_replyNotifs.filter(c=>new Date(c.created_at).getTime()>repSeen).length;
     }
   }catch(e){ console.warn('loadNotifs replies:', e); }
-  if(currentUser?.uid!==uid)return;
-  const total=newCh+newRep;
-  const badge=document.getElementById('notif-badge');
-  if(badge){
-    if(total>0){ badge.textContent=total>9?'9+':total; badge.style.display='block'; }
-    else badge.style.display='none';
-  }
+  if(currentUser?.uid!==uid||dmIdentity()!==uid||seq!==_notifSeq)return;
+  _notifOwner=uid;_notifCount=newCh+newRep;renderNotifBadge();
 }
 async function openNotifModal(){
-  if(!currentUser){ openAuthModal('login'); return; }
-  document.getElementById('notif-modal').classList.add('active');
-  const body=document.getElementById('notif-body');
+  closeBurger();
+  const modal=document.getElementById('notif-modal');
+  modal.classList.add('active');
+  renderNotifBadge();
+  const body=document.getElementById('notif-body'),account=dmIdentity();
+  if(!currentUser||currentUser.uid!==account){
+    body.innerHTML='<p style="color:var(--muted);margin-top:16px">Войдите в аккаунт, чтобы получать уведомления о главах и ответах на комментарии.</p>';
+    dmUpdateBadge();
+    return;
+  }
   body.innerHTML='<div style="color:var(--muted);padding:16px;text-align:center">Загрузка…</div>';
   const uid=currentUser.uid;
-  await loadNotifs();
-  if(currentUser?.uid!==uid||!document.getElementById('notif-modal').classList.contains('active'))return;
+  await Promise.all([loadNotifs(),dmUpdateBadge()]);
+  if(currentUser?.uid!==uid||dmIdentity()!==uid||!modal.classList.contains('active'))return;
   const maxDateTs=_notifs.reduce((mx,c)=>Math.max(mx,chapterNotifTs(c)),0);
   try{
     // Do not advance to the current wall-clock time when the catalog is cached or incomplete.
@@ -3161,7 +3187,7 @@ async function openNotifModal(){
     if(maxDateTs>seen)localStorage.setItem('notif_last_seen_exact_'+uid,String(maxDateTs));
     localStorage.setItem('notif_rep_seen_'+uid, Date.now());
   }catch(_){}
-  const badge=document.getElementById('notif-badge'); if(badge)badge.style.display='none';
+  _notifOwner=uid;_notifCount=0;renderNotifBadge();
   const books=getData('books',[]);
   const close="document.getElementById('notif-modal').classList.remove('active');";
   let html='';
@@ -3178,7 +3204,7 @@ async function openNotifModal(){
     html+='<div class="section-tag" style="margin:20px 0 4px">Новые главы</div>';
   }
   if(!getSubs().length) html+='<div style="font-size:0.82rem;color:var(--muted);margin-bottom:10px">Показаны все книги. Нажмите «🔔 Подписаться» на странице книги, чтобы видеть только нужные.</div>';
-  if(!_notifs.length && !_replyNotifs.length){ body.innerHTML='<div style="color:var(--muted);padding:16px;text-align:center">Нет уведомлений</div>'; return; }
+  if(!_notifs.length && !_replyNotifs.length){ body.innerHTML='<div style="color:var(--muted);padding:16px;text-align:center">Нет обновлений глав и комментариев</div>'; return; }
   html+=_notifs.map(c=>{
     const b=books.find(bk=>String(bk.id)===String(c.book_id))||{};
     return '<div style="display:flex;align-items:center;gap:12px;padding:12px 0;border-bottom:1px solid var(--divider);cursor:pointer" onclick="'+close+'openChapterById('+Number(c.book_id)+',\''+jsq(c.id)+'\')">'+
@@ -3408,7 +3434,7 @@ async function reviewTranslatorDraft(d){
 }
 
 /* Private messaging. No message bodies or guest credentials in the catalog cache. */
-const dmState={epoch:0,account:'',thread:null,rows:[],messages:new Map(),listSeq:0,readSeq:0,contactsSeq:0,busy:false,listBusy:false,readBusy:false,older:false,offset:0,admin:false,translator:false,retry:null,guest:null,badgeBusy:false,lastBadgeAt:0};
+const dmState={epoch:0,account:'',thread:null,rows:[],messages:new Map(),listSeq:0,readSeq:0,contactsSeq:0,busy:false,listBusy:false,readBusy:false,older:false,offset:0,admin:false,translator:false,retry:null,guest:null,badgeBusy:false,badgeSeq:0,badgeAccount:null,badgeGuest:null,unread:0,lastBadgeAt:0};
 const dmEl=id=>document.getElementById(id);
 function dmNode(tag,text,cls){const node=document.createElement(tag);if(cls)node.className=cls;if(text!=null)node.textContent=String(text);return node;}
 function dmButton(text,fn,cls='btn-plain'){const b=dmNode('button',text,cls);b.type='button';b.onclick=fn;return b;}
@@ -3456,18 +3482,27 @@ async function dmRpc(action,args={},createGuest=false){
   return result.data;
  }finally{clearTimeout(timer);}
 }
+function dmUnreadCount(){
+ const identity=dmIdentity();
+ return dmState.badgeAccount===identity&&(identity||dmState.badgeGuest===dmState.guest)?dmState.unread:0;
+}
 function dmSetBadge(n){
- const count=Math.max(0,Number(n)||0);
+ const count=Math.max(0,Math.floor(Number(n)||0));
+ dmState.unread=count;dmState.badgeAccount=dmIdentity();dmState.badgeGuest=dmState.guest;
  document.querySelectorAll('[data-dm-count]').forEach(x=>{x.hidden=!count;x.textContent=count>99?'99+':String(count);x.setAttribute('aria-label',count+' непрочитанных сообщений');});
+ renderNotifBadge();
 }
 async function dmUpdateBadge(force=true){
- if(document.hidden||dmState.badgeBusy||(!dmIdentity()&&!dmGuestKey())||(!force&&Date.now()-dmState.lastBadgeAt<60000))return;
- const identity=dmIdentity(),key=dmState.guest;dmState.badgeBusy=true;dmState.lastBadgeAt=Date.now();
- try{const d=await dmRpc('unread');if(identity===dmIdentity()&&(identity||key===dmState.guest))dmSetBadge(d?.unread);}
- catch(_){if(identity===dmIdentity())dmSetBadge(0);}finally{dmState.badgeBusy=false;}
+ if(document.hidden||(!dmIdentity()&&!dmGuestKey())||(!force&&(dmState.badgeBusy||Date.now()-dmState.lastBadgeAt<60000)))return;
+ const identity=dmIdentity(),key=dmState.guest,seq=++dmState.badgeSeq;
+ dmState.badgeBusy=true;dmState.lastBadgeAt=Date.now();
+ const valid=()=>seq===dmState.badgeSeq&&identity===dmIdentity()&&(identity||key===dmState.guest);
+ try{const d=await dmRpc('unread');if(valid())dmSetBadge(d?.unread);}
+ catch(e){if(valid()&&String(e?.message||'').includes('dm_forbidden'))dmSetBadge(0);}
+ finally{if(seq===dmState.badgeSeq)dmState.badgeBusy=false;}
 }
 function dmAuthChanged(account){
- if(dmState.account!==account){closePrivateChat();dmState.account=account;dmState.lastBadgeAt=0;dmSetBadge(0);}
+ if(dmState.account!==account){closePrivateChat();resetNotifIdentity();dmState.account=account;++dmState.badgeSeq;dmState.badgeBusy=false;dmState.lastBadgeAt=0;dmSetBadge(0);}
  dmUpdateBadge();
 }
 function dmResetConversation(){
@@ -3643,7 +3678,7 @@ async function dmToggleThread(){
 function dmForgetGuest(){
  if(dmIdentity()||!confirm('Завершить гостевой сеанс? Ключ будет удалён из браузера, доступ к этой переписке будет потерян. Сообщения на сервере не удаляются.'))return;
  closePrivateChat();for(const n of ['localStorage','sessionStorage'])try{window[n].removeItem('private-chat-guest-v1');}catch(_){}
- dmState.guest=null;dmSetBadge(0);
+ dmState.guest=null;++dmState.badgeSeq;dmState.badgeBusy=false;dmState.lastBadgeAt=0;dmSetBadge(0);
 }
 document.addEventListener('keydown',e=>{if(e.key==='Escape'&&dmVisible()){e.stopPropagation();closePrivateChat();}});
 onSiteDomReady(()=>{

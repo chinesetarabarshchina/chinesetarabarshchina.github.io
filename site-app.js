@@ -3822,7 +3822,7 @@ async function saveOfflineBook(bookId){
   const n=Number(book.free_chapters);
   const target=(preview?published.slice(0,Number.isSafeInteger(n)&&n>0?n:0):published).map((c,rank)=>({...c,rank}));
   if(!target.length)throw new Error(preview?'Для сохранения этой книги сначала приобретите доступ и войдите в аккаунт.':'Нет опубликованных глав для сохранения.');
-  if('serviceWorker' in navigator){const reg=await navigator.serviceWorker.getRegistration();if(!reg?.active||!('caches' in window)||!(await caches.match('/offline.html'))||!(await caches.match('/offline-store.js?v=2'))||!(await caches.match('/offline-reader.js?v=2'))||!(await caches.match('/offline-reader.css?v=2')))throw new Error('Офлайн-приложение ещё не готово. Перезагрузите страницу и повторите.');}
+  if('serviceWorker' in navigator){const reg=await navigator.serviceWorker.getRegistration();if(!reg?.active||!('caches' in window)||!(await caches.match('/offline.html'))||!(await caches.match('/offline-store.js?v=3'))||!(await caches.match('/offline-reader.js?v=3'))||!(await caches.match('/offline-reader.css?v=3')))throw new Error('Офлайн-приложение ещё не готово. Перезагрузите страницу и повторите.');}
   else throw new Error('Этот браузер не поддерживает офлайн-приложение.');
   await L.persist();guard();
   const existing=new Set((await L.chapters(owner,String(bookId))).map(c=>c.id));
@@ -3843,4 +3843,14 @@ async function saveOfflineBook(bookId){
 }
 window.addEventListener('online',()=>{if(currentUser){const uid=currentUser.uid;loadAccess().then(()=>{if(currentUser?.uid===uid)return syncOfflineReader(uid);}).catch(()=>{});}});
 
+window.prepareOfflineTransition=async function(){
+ const p=_posChapter;
+ if(!p||!document.getElementById('page-chapter')?.classList.contains('active'))return;
+ const L=window.OfflineLibrary;if(!L)return;
+ const uid=currentUser?.uid||null,para=currentParaIdx();
+ try{
+  const books=(await L.list()).filter(b=>String(b.id)===String(p.bookId)&&(!b.expires||b.expires>Date.now())).sort((a,b)=>Number(b.owner!==L.PUBLIC)-Number(a.owner!==L.PUBLIC));
+  for(const b of books){const chapters=await L.chapters(b.owner,b.id);if(!chapters.some(c=>c.id===String(p.chId)))continue;if((currentUser?.uid||null)!==uid)return;await L.setPosition(b.owner,b.id,String(p.chId),0,para);sessionStorage.setItem('offline-handoff-v3',JSON.stringify({book:String(b.id),owner:b.owner,uid:L.sessionUid()}));break;}
+ }catch(_){}
+};
 window.__siteAppReady=true;

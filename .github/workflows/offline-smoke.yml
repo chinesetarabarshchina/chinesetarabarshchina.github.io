@@ -5,6 +5,9 @@ on:
   pull_request:
     paths:
       - 'offline*'
+      - 'reader-pager.js'
+      - 'reader-guide.html'
+      - 'reader-guide.pdf'
       - 'site-app.js'
       - 'site-boot.js'
       - 'sw.js'
@@ -29,4 +32,5 @@ jobs:
           node --check sw.js
           npm install --no-save --ignore-scripts playwright@1.51.1
           if ! command -v google-chrome >/dev/null; then npx playwright install chromium; fi
+          node --check reader-pager.js
           node tests/offline-smoke.cjs

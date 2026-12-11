@@ -1411,7 +1411,7 @@ function applyRS(preserve=false){
  for(const [id,key] of Object.entries({'rs-mode':'mode','rs-weight':'weight','rs-brightness':'brightness','rs-margin':'margin','rs-align':'alignment','rs-family':'fontFamily','rs-line':'lineHeight','rs-size':'fontSize','rs-theme':'readerTheme','rs-paragraph':'paragraph'})){const e=document.getElementById(id);if(e)e.value=String(RS[key]);}
  const fv=document.getElementById('rs-fv');if(fv)fv.textContent=RS.fontSize+' px';
  for(const [id,v] of Object.entries({'rs-line-value':RS.lineHeight,'rs-weight-value':RS.weight,'rs-brightness-value':RS.brightness+'%','rs-margin-value':RS.margin+' px','rs-paragraph-value':RS.paragraph+' em'})){const e=document.getElementById(id);if(e)e.textContent=String(v);}
- if(a){if(pg?.isEnabled())pg.restore(a.p,a.f);else{const p=c.querySelector('p[data-p="'+a.p+'"]');if(p){const r=p.getBoundingClientRect();window.scrollTo(0,Math.max(0,r.top+window.scrollY+r.height*a.f-window.innerHeight*.25));}}flushReadPosition();}
+ if(a){if(pg?.isEnabled())pg.restore(a.p,a.f);else if(!document.querySelector('#page-chapter .reader-toolbar[open]')){const p=c.querySelector('p[data-p="'+a.p+'"]');if(p){const r=p.getBoundingClientRect();window.scrollTo(0,Math.max(0,r.top+window.scrollY+r.height*a.f-window.innerHeight*.25));}}flushReadPosition();}
 }
 function resetOnlineReaderSettings(){RS={fontSize:18,lineHeight:2.05,fontFamily:'serif',weight:400,brightness:100,margin:12,paragraph:1,alignment:'left',mode:'vertical',readerTheme:'site'};applyRS(true);}
 function bindReaderControls(){
@@ -1436,7 +1436,7 @@ function onNoteButton(text,fn,primary=false){const e=onNoteNode('button',text,'r
 function onNoteHash(s){let h=2166136261;for(let i=0;i<s.length;i++){h^=s.charCodeAt(i);h=Math.imul(h,16777619);}return (h>>>0).toString(16).padStart(8,'0');}
 function onlineNotesReset(){
  ++onlineNoteEpoch;onlineNoteState=null;onlineNotePending=null;
- for(const id of ['online-note-editor','online-notes-panel']){const el=onNoteEl(id);if(el){el.hidden=true;el.replaceChildren();}}
+ for(const id of ['online-note-editor','online-notes-panel']){const el=onNoteEl(id);if(el){el.hidden=true;delete el.dataset.editing;el.replaceChildren();}}
  const c=onNoteEl('chapter-content');if(c){for(const m of c.querySelectorAll('mark[data-note-color]'))m.replaceWith(...m.childNodes);c.normalize();}
 }
 function onlineNoteValid(st){return st&&onlineNoteState===st&&st.epoch===onlineNoteEpoch&&st.uid===(currentUser?.uid||null)&&document.getElementById('page-chapter')?.classList.contains('active')&&String(_posChapter?.chId)===st.chapter;}
@@ -1482,8 +1482,8 @@ function onlineNoteList(st){
 }
 async function onlineNoteLoad(st){if(!onlineNoteValid(st)||!st.uid)return;try{const r=await sb.from('reader_notes').select('id,paragraph,start_offset,end_offset,text_hash,color,note,created_at').eq('chapter_id',st.chapter).eq('user_id',st.uid).order('created_at',{ascending:false}).limit(500);if(!onlineNoteValid(st))return;if(r.error)throw r.error;st.rows=Array.isArray(r.data)?r.data:[];st.error=false;onlineNotePaint(st);onlineNoteList(st);}catch(_){if(onlineNoteValid(st)){st.error=true;onlineNoteList(st);}}}
 function onlineNoteEdit(st,range,existing=null){
- if(!onlineNoteValid(st))return;const el=onNoteEl('online-note-editor');if(!el)return;onlineNotePending=null;el.hidden=false;el.replaceChildren();
- const close=()=>{el.hidden=true;el.replaceChildren();onlineNotePending=null;window.getSelection()?.removeAllRanges();};
+ if(!onlineNoteValid(st))return;const el=onNoteEl('online-note-editor');if(!el)return;onlineNotePending=null;el.hidden=false;el.dataset.editing='true';el.replaceChildren();
+ const close=()=>{el.hidden=true;delete el.dataset.editing;el.replaceChildren();onlineNotePending=null;window.getSelection()?.removeAllRanges();};
  if(!st.uid){onlineNoteAuth(el);el.append(onNoteButton('Закрыть',close));return;}
  const title=onNoteNode('strong',existing?'Изменить заметку':'Сохранить выделение'),colors=onNoteNode('div',null,'note-colors'),area=onNoteNode('textarea');area.maxLength=1000;area.placeholder='Заметка (необязательно)';area.setAttribute('aria-label','Текст заметки');area.value=existing?.note||'';let color=existing?.color||'gold';
  for(const [key,name] of [['gold','Жёлтый'],['rose','Розовый'],['mint','Зелёный'],['blue','Голубой']]){const b=onNoteNode('button');b.type='button';b.dataset.color=key;b.setAttribute('aria-label',name);b.setAttribute('aria-pressed',String(color===key));b.onclick=()=>{color=key;for(const x of colors.children)x.setAttribute('aria-pressed',String(x.dataset.color===color));};colors.append(b);}
@@ -1500,7 +1500,7 @@ function onlineNotesStart(chapter){
 }
 document.addEventListener('selectionchange',()=>{
  const st=onlineNoteState;if(!onlineNoteValid(st))return;const el=onNoteEl('online-note-editor');if(!el)return;
- if(!el.hidden&&el.querySelector('textarea'))return;
+ if(!el.hidden&&el.dataset.editing==='true')return;
  const range=onlineNoteSelection();if(!range){if(onlineNotePending){el.hidden=true;el.replaceChildren();onlineNotePending=null;}return;}
  onlineNotePending=range;el.hidden=false;el.replaceChildren();const btn=onNoteButton('Выделить / заметка',()=>onlineNoteEdit(st,range),true);
  btn.addEventListener('pointerdown',e=>e.preventDefault());el.append(btn,onNoteButton('Закрыть',()=>{el.hidden=true;onlineNotePending=null;window.getSelection()?.removeAllRanges();}));
@@ -3919,7 +3919,7 @@ async function saveOfflineBook(bookId){
   guard();await L.reconcileBook(L.PUBLIC,{id:bookId,title:book.title,author:book.author,preview:paid},publicTarget);guard();
   if(privateCopy){await L.reconcileBook(owner,{id:bookId,title:book.title,author:book.author,preview:false},target);guard();}
   if(!target.length)throw new Error(preview?'Для сохранения этой книги сначала приобретите доступ и войдите в аккаунт.':'Нет опубликованных глав для сохранения.');
-  if('serviceWorker' in navigator){const reg=await navigator.serviceWorker.getRegistration();if(!reg?.active||!('caches' in window)||!(await caches.match('/offline.html'))||!(await caches.match('/offline-store.js?v=10'))||!(await caches.match('/offline-reader.js?v=11'))||!(await caches.match('/offline-reader.css?v=10'))||!(await caches.match('/reader-controls.css?v=1')))throw new Error('Офлайн-приложение ещё не готово. Перезагрузите страницу и повторите.');}
+  if('serviceWorker' in navigator){const reg=await navigator.serviceWorker.getRegistration();if(!reg?.active||!('caches' in window)||!(await caches.match('/offline.html'))||!(await caches.match('/offline-store.js?v=10'))||!(await caches.match('/offline-reader.js?v=11'))||!(await caches.match('/offline-reader.css?v=10'))||!(await caches.match('/reader-controls.css?v=2')))throw new Error('Офлайн-приложение ещё не готово. Перезагрузите страницу и повторите.');}
   else throw new Error('Этот браузер не поддерживает офлайн-приложение.');
   await L.persist();guard();
   const existing=new Set((await L.chapters(owner,String(bookId))).map(c=>c.id));

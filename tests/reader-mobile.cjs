@@ -19,5 +19,52 @@ async function check(browser,label,origin,capture){const context=await browser.n
  await context.close();console.log('PASS: '+label+' mobile viewport, complete lines, page turns, resume, rotation, compact controls and vertical fallback');
 }
 async function siteShots(browser,origin){const ctx=await browser.newContext({...devices['iPhone 12'],viewport:{width:390,height:844},deviceScaleFactor:1,locale:'ru-RU',serviceWorkers:'block'});await ctx.route('**/*',async r=>{const url=new URL(r.request().url());if(url.origin===origin)return r.continue();if(url.pathname.startsWith('/rest/v1/'))return r.fulfill({status:200,contentType:'application/json',body:'[]',headers:{'access-control-allow-origin':'*'}});return r.abort();});const page=await ctx.newPage();await page.goto(origin+'/',{waitUntil:'domcontentloaded'});await until(page,()=>window.__siteAppReady===true);await page.locator('#loading-screen').waitFor({state:'detached',timeout:45000});await page.evaluate(()=>installApp());await page.locator('#install-modal.active').waitFor();await page.locator('#install-modal').evaluate(el=>{el.scrollIntoView({block:'center'});});await new Promise(r=>setTimeout(r,350));await shot(page,'install');await page.evaluate(({fixture})=>{document.getElementById('install-modal').classList.remove('active');_cache.books=[{...fixture,access_enabled:false,genre:'Проза',badge:'Демо',description:'Пример интерфейса для руководства.'}];_cache.chapters=Array.from({length:3},(_,i)=>({id:'demo-'+i,book_id:fixture.id,title:'Глава '+(i+1),rank:i,order:i,text:'',publish_at:null}));_openBookDetailInner(fixture.id);document.getElementById('offline-save-btn').scrollIntoView({block:'center'});},{fixture});await page.locator('#offline-save-btn').waitFor();await page.locator('#offline-save-btn').scrollIntoViewIfNeeded();await new Promise(r=>setTimeout(r,350));await shot(page,'save');await ctx.close();}
+
+async function onlineControls(browser,label,origin){
+ const ctx=await browser.newContext({...devices['iPhone 12'],viewport:{width:375,height:812},deviceScaleFactor:1,locale:'ru-RU',serviceWorkers:'block'});
+ await ctx.route('**/*',async r=>{const url=new URL(r.request().url());if(url.origin===origin)return r.continue();if(url.pathname.startsWith('/rest/v1/'))return r.fulfill({status:200,contentType:'application/json',body:'[]',headers:{'access-control-allow-origin':'*'}});return r.abort();});
+ const page=await ctx.newPage();await page.goto(origin+'/',{waitUntil:'domcontentloaded'});await until(page,()=>window.__siteAppReady===true);await page.locator('#loading-screen').waitFor({state:'detached',timeout:45000});
+ await page.evaluate(async({fixture,prose})=>{
+  _cache.books=[{...fixture,access_enabled:false,genre:'Проза',badge:'Демо',description:''}];
+  _cache.chapters=[{id:'demo-online',book_id:fixture.id,title:'Глава 1',order:0,date:'',publish_at:null}];
+  sb.rpc=async(name)=>name==='get_chapter_text'?{data:[{text:prose.join('\n\n'),img:null}],error:null}:{data:null,error:null};
+  await openChapter(fixture.id,0);
+ },{fixture,prose});
+ await page.locator('#chapter-content p[data-p]').first().waitFor();
+ await page.locator('.reader-toolbar summary').click();
+ for(const width of [375,320,390]){
+  await page.setViewportSize({width,height:812});
+  for(const theme of ['light','night']){
+   await page.evaluate(t=>applyTheme(t),theme);
+   const dimensions=await page.locator('.reader-options').evaluate(grid=>{const r=grid.getBoundingClientRect();const controls=[...grid.querySelectorAll('select,input,button')];return {overflow:controls.some(e=>{const b=e.getBoundingClientRect();return b.left<r.left-1||b.right>r.right+1||b.height<43;}),pageOverflow:document.documentElement.scrollWidth>innerWidth+1,labels:[...grid.querySelectorAll('label')].every(e=>getComputedStyle(e).display==='flex'),font:getComputedStyle(grid.querySelector('select')).fontSize};});
+   assert.ok(!dimensions.overflow&&!dimensions.pageOverflow&&dimensions.labels&&dimensions.font==='16px',JSON.stringify(dimensions));
+  }
+ }
+ const before=await page.locator('#rs-fv').innerText();await page.getByRole('button',{name:'Увеличить шрифт'}).click();assert.notEqual(await page.locator('#rs-fv').innerText(),before);
+ await page.locator('.reader-settings-bottom').getByRole('button',{name:'Готово'}).click();
+ await page.locator('#online-notes-toggle').click();await page.locator('#online-notes-panel').getByRole('button',{name:'Войти',exact:true}).waitFor();await page.locator('#online-notes-panel').getByRole('button',{name:'Регистрация',exact:true}).waitFor();
+ await page.evaluate(()=>{
+  currentUser={uid:'11111111-1111-4111-8111-111111111111',role:'user',email:'fixture@example.invalid',nickname:'Fixture'};
+  const orig=sb.from.bind(sb);let rows=[];window.__testNotes=()=>rows;
+  sb.from=name=>{if(name!=='reader_notes')return orig(name);const ok=data=>Promise.resolve({data,error:null});
+   return {select:()=>({eq(){return this;},order(){return this;},limit(){return ok(rows.slice());}}),insert:r=>{rows.push({...r,created_at:new Date().toISOString()});return ok(null);},update:r=>({eq:(key,id)=>{rows=rows.map(x=>x.id===id?{...x,...r}:x);return ok(null);}}),delete:()=>({eq:(key,id)=>{rows=rows.filter(x=>x.id!==id);return ok(null);}})};
+  };
+  onlineNotesReset();onlineNotesStart('demo-online');
+  const p=document.querySelector('#chapter-content p[data-p]'),t=p.firstChild,r=document.createRange();r.setStart(t,0);r.setEnd(t,12);const s=window.getSelection();s.removeAllRanges();s.addRange(r);
+ });
+ await page.getByRole('button',{name:'Выделить / заметка'}).waitFor();
+ await page.getByRole('button',{name:'Выделить / заметка'}).click();
+ await page.getByRole('textbox',{name:'Текст заметки'}).fill('Личная заметка <script>');
+ await page.getByRole('button',{name:'Розовый',exact:true}).click();
+ await page.locator('#online-note-editor').getByRole('button',{name:'Сохранить',exact:true}).click();
+ await page.locator('#chapter-content mark[data-note-color=rose]').first().waitFor();
+ assert.equal(await page.evaluate(()=>window.__testNotes().length),1);
+ await page.locator('#online-notes-toggle').click();await page.locator('#online-notes-panel').getByText('Личная заметка <script>',{exact:true}).waitFor();
+ assert.equal(await page.locator('#online-notes-panel script').count(),0);
+ await page.locator('#online-notes-panel').getByRole('button',{name:'Изменить'}).click();await page.getByRole('textbox',{name:'Текст заметки'}).fill('Изменено');await page.locator('#online-note-editor').getByRole('button',{name:'Сохранить',exact:true}).click();await page.locator('#online-notes-panel').getByText('Изменено',{exact:true}).waitFor();
+ page.once('dialog',d=>d.accept());await page.locator('#online-notes-panel').getByRole('button',{name:'Удалить'}).click();await until(page,()=>window.__testNotes().length===0&&!document.querySelector('#chapter-content mark[data-note-color]'));
+ await ctx.close();console.log('PASS: '+label+' online settings at 320/375/390px, dark/light controls, guest login prompt and account note create/edit/delete');
+}
+
 async function guide(browser){let html=fs.readFileSync(path.join(root,'reader-guide.html'),'utf8');html=html.replace(/(<img\b[^>]*data-shot="([^"]+)"[^>]*src=")[^"]*"/g,(_,p,n)=>p+'data:image/jpeg;base64,'+fs.readFileSync(path.join(out,n+'.jpg')).toString('base64')+'"');fs.writeFileSync(path.join(out,'reader-guide.html'),html);const page=await browser.newPage({viewport:{width:794,height:1123}});await page.setContent(html,{waitUntil:'load'});await page.emulateMedia({media:'print'});const bad=await page.evaluate(()=>Array.from(document.images).filter(i=>!i.complete||!i.naturalWidth).length);assert.equal(bad,0);await page.pdf({path:path.join(out,'reader-guide.pdf'),format:'A4',printBackground:true,preferCSSPageSize:true});await page.close();}
-(async()=>{await new Promise(r=>server.listen(0,'127.0.0.1',r));const origin='http://127.0.0.1:'+server.address().port;let c,w;try{c=await chromium.launch({headless:true,...(fs.existsSync('/usr/bin/google-chrome')?{executablePath:'/usr/bin/google-chrome'}:{})});await check(c,'Chromium',origin,true);w=await webkit.launch({headless:true});await check(w,'WebKit',origin,false);await siteShots(c,origin);await guide(c);console.log('PASS: reader guide generated from real local application screenshots');}finally{if(w)await w.close();if(c)await c.close();await new Promise(r=>server.close(r));}})().catch(e=>{console.error(e);process.exitCode=1;});
+(async()=>{await new Promise(r=>server.listen(0,'127.0.0.1',r));const origin='http://127.0.0.1:'+server.address().port;let c,w;try{c=await chromium.launch({headless:true,...(fs.existsSync('/usr/bin/google-chrome')?{executablePath:'/usr/bin/google-chrome'}:{})});await check(c,'Chromium',origin,true);w=await webkit.launch({headless:true});await check(w,'WebKit',origin,false);await onlineControls(c,'Chromium',origin);await onlineControls(w,'WebKit',origin);await siteShots(c,origin);await guide(c);console.log('PASS: reader guide generated from real local application screenshots');}finally{if(w)await w.close();if(c)await c.close();await new Promise(r=>server.close(r));}})().catch(e=>{console.error(e);process.exitCode=1;});

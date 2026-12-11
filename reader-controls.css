@@ -45,3 +45,5 @@
 #reader .reader-drawer .notes-head button{min-width:70px}
 @media(min-width:700px){#page-chapter .reader-options,#reader .settings-grid{grid-template-columns:repeat(3,minmax(0,1fr))}}
 @media(max-width:360px){#page-chapter .reader-options,#reader .settings-grid{gap:9px;padding:10px}#page-chapter .reader-options select,#reader .settings-grid select{font-size:16px;padding-left:8px}#reader #reader-bar{gap:0;padding-inline:0}}
+
+#page-chapter .reader-stepper{display:grid;grid-template-columns:44px minmax(0,1fr) 44px;gap:4px}#page-chapter .reader-stepper output{min-width:0;font-size:12px;white-space:nowrap}#page-chapter .reader-stepper button{width:44px}#page-chapter .reader-options label{overflow-wrap:anywhere}#reader .settings-grid label select{text-overflow:ellipsis}#page-chapter .chapter-nav-bar button{min-height:44px}

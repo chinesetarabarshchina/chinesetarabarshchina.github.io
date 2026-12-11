@@ -5,6 +5,7 @@ on:
     paths:
       - 'offline*'
       - 'reader-pager.*'
+      - 'reader-controls.css'
       - 'reader-guide.*'
       - 'site-app.js'
       - 'site-boot.js'
@@ -17,6 +18,7 @@ on:
       - 'offline*'
       - 'reader-pager.js'
       - 'reader-pager.css'
+      - 'reader-controls.css'
       - 'tests/reader-mobile.cjs'
       - 'reader-guide.html'
       - 'reader-guide.pdf'

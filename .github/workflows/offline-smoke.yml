@@ -34,7 +34,3 @@ jobs:
           if ! command -v google-chrome >/dev/null; then npx playwright install chromium; fi
           node --check reader-pager.js
           node tests/offline-smoke.cjs
-          google-chrome --headless --no-sandbox --disable-gpu --no-pdf-header-footer --print-to-pdf=/tmp/reader-guide.pdf "file://$PWD/reader-guide.html"
-          test -s /tmp/reader-guide.pdf
-          base64 -w 120 /tmp/reader-guide.pdf | sed 's/^/GUIDEB64:/'
-          echo GUIDE_END

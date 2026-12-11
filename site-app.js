@@ -961,10 +961,13 @@ document.addEventListener('keydown',e=>{
   const k=(e.key||'').toLowerCase();
   if((e.ctrlKey||e.metaKey)&&['c','x','a','s','p','u'].includes(k)) e.preventDefault();
 },true);
-function getBookCode(bookId){ try{ return (JSON.parse(localStorage.getItem('_bookCodes')||'{}'))[String(bookId)]||null; }catch(_){ return null; } }
-function setBookCode(bookId,code){ try{ const m=JSON.parse(localStorage.getItem('_bookCodes')||'{}'); m[String(bookId)]=code; localStorage.setItem('_bookCodes',JSON.stringify(m)); }catch(_){} }
+// Old unscoped code caches could be inherited by a different account. Do not migrate them.
+try{localStorage.removeItem('_bookCodes');localStorage.removeItem('_unlockedBooks');}catch(_){}
+function accessStorageKey(base){return base+':'+(currentUser?.uid||'guest');}
+function getBookCode(bookId){ try{ return (JSON.parse(localStorage.getItem(accessStorageKey('_bookCodes'))||'{}'))[String(bookId)]||null; }catch(_){ return null; } }
+function setBookCode(bookId,code){ try{ const m=JSON.parse(localStorage.getItem(accessStorageKey('_bookCodes'))||'{}'); m[String(bookId)]=code; localStorage.setItem(accessStorageKey('_bookCodes'),JSON.stringify(m)); }catch(_){} }
 function getUnlockedBooks(){
-  try{return JSON.parse(localStorage.getItem('_unlockedBooks')||'{}');}catch(_){return {};}
+  try{return JSON.parse(localStorage.getItem(accessStorageKey('_unlockedBooks'))||'{}');}catch(_){return {};}
 }
 function freePreviewCount(bookId){
   const b=getData('books',[]).find(x=>String(x.id)===String(bookId));
@@ -1001,7 +1004,17 @@ async function loadAccess(){
   const {data,error}=await sb.from('book_access').select('book_id').eq('user_id',uid);
   if(!currentUser||currentUser.uid!==uid||error||!Array.isArray(data))return false;
   _cache['access']=data.map(r=>r.book_id);
-  try{await window.OfflineLibrary?.reconcile(uid,_cache['access']);}catch(e){console.warn('offline access refresh:',e);}
+  // Renew private offline access only for a currently verified, non-banned account.
+  const offline=window.OfflineLibrary;
+  if(offline?.identity()?.uid===uid){
+    try{
+      const p=await sb.from('users').select('banned').eq('id',uid).maybeSingle();
+      if(currentUser?.uid===uid&&offline.identity()?.uid===uid){
+        if(!p.error&&p.data?.banned){offline.invalidate(null);return false;}
+        if(!p.error&&p.data&&p.data.banned===false)await offline.reconcile(uid,data.map(r=>r.book_id));
+      }
+    }catch(e){console.warn('offline access refresh:',e);}
+  }
   return !!currentUser&&currentUser.uid===uid;
 }
 async function buyBook(method){
@@ -1069,7 +1082,7 @@ async function submitAccessCode(){
     if(_pendingAccessAction!==pending||(currentUser?.uid||null)!==uid)return;
     const unlocked=getUnlockedBooks();
     unlocked[String(bookId)]=true;
-    try{localStorage.setItem('_unlockedBooks',JSON.stringify(unlocked));}catch(_){}
+    try{localStorage.setItem(accessStorageKey('_unlockedBooks'),JSON.stringify(unlocked));}catch(_){}
     _pendingAccessAction=null;
     document.getElementById('access-modal').classList.remove('active');
     if(action)action();
@@ -1410,7 +1423,7 @@ async function _openChapterInner(bookId,chapIdx){
   catch(e){_rpc={data:null,error:{message:e?.message||'Ошибка подключения'}};}
   if(request!==_chapterRequest||readerUid!==(currentUser?.uid||null))return;
   const chErr=_rpc.error; const chFull=Array.isArray(_rpc.data)?_rpc.data[0]:_rpc.data;
-  if((chErr&&/no_access/.test(chErr.message||''))||(chFull&&chFull.text==='__NO_ACCESS__')){ try{const u=getUnlockedBooks();delete u[String(bookId)];localStorage.setItem('_unlockedBooks',JSON.stringify(u));}catch(_){} requireBookAccess(bookId,()=>openChapter(bookId,chapIdx)); return; }
+  if((chErr&&/no_access/.test(chErr.message||''))||(chFull&&chFull.text==='__NO_ACCESS__')){ try{const u=getUnlockedBooks();delete u[String(bookId)];localStorage.setItem(accessStorageKey('_unlockedBooks'),JSON.stringify(u));}catch(_){} requireBookAccess(bookId,()=>openChapter(bookId,chapIdx)); return; }
   if(chErr){
     console.error('chapter text load error:', chErr);
     // Если RLS блокирует — предлагаем войти, иначе показываем ошибку
@@ -3699,7 +3712,7 @@ async function offlineRpc(chId,token){
  try{
   const res=await fetch(SUPABASE_URL+'/rest/v1/rpc/get_chapter_text',{method:'POST',cache:'no-store',credentials:'omit',signal:ctrl.signal,headers:{apikey:SUPABASE_ANON_KEY,Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify({p_chapter_id:String(chId),p_code:null})});
   const data=await res.json().catch(()=>null);
-  if(!res.ok){const m=String(data?.message||'');if(m.includes('rate_limited'))throw new Error('Достигнут серверный лимит. Уже сохранённые главы доступны. Продолжите загрузку через 10 минут.');if(/no_access|not_published/.test(m))throw new Error('Доступ к главе не подтверждён сервером.');throw new Error('Сервер не выдал главу. Проверьте подключение и повторите.');}
+  if(!res.ok){const m=String(data?.message||'');if(m.includes('rate_limited'))throw new Error('Достигнут серверный лимит. Уже сохранённые главы доступны. Продолжите загрузку после восстановления лимита (30 глав за 10 минут, 300 за сутки).');if(/no_access|not_published/.test(m))throw new Error('Доступ к главе не подтверждён сервером.');throw new Error('Сервер не выдал главу. Проверьте подключение и повторите.');}
   const row=Array.isArray(data)?data[0]:data;
   if(!row||typeof row.text!=='string'||!row.text.trim()||row.text==='__NO_ACCESS__')throw new Error('Сервер не подтвердил доступ к главе.');
   return row.text;
@@ -3746,7 +3759,7 @@ async function saveOfflineBook(bookId){
   const n=Number(book.free_chapters);
   const target=(preview?published.slice(0,Number.isSafeInteger(n)&&n>0?n:0):published).map((c,rank)=>({...c,rank}));
   if(!target.length)throw new Error(preview?'Для сохранения этой книги сначала приобретите доступ и войдите в аккаунт.':'Нет опубликованных глав для сохранения.');
-  if('serviceWorker' in navigator){const reg=await navigator.serviceWorker.getRegistration();if(!reg?.active)throw new Error('Офлайн-приложение ещё не готово. Перезагрузите страницу и повторите.');}
+  if('serviceWorker' in navigator){const reg=await navigator.serviceWorker.getRegistration();if(!reg?.active||!('caches' in window)||!(await caches.match('/offline.html'))||!(await caches.match('/offline-store.js?v=1'))||!(await caches.match('/offline-reader.js?v=1'))||!(await caches.match('/offline-reader.css?v=1')))throw new Error('Офлайн-приложение ещё не готово. Перезагрузите страницу и повторите.');}
   else throw new Error('Этот браузер не поддерживает офлайн-приложение.');
   await L.persist();guard();
   const existing=new Set((await L.chapters(owner,String(bookId))).map(c=>c.id));

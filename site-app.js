@@ -151,7 +151,7 @@ async function sbSelect(table, query=''){
   return sbFetch(table+'?'+query);
 }
 async function sbInsert(table, row){
-  return sbFetch(table+'?select=id,book_id,title,img,order,date,publish_at', {
+  return sbFetch(table+'?select=id,book_id,title,img,order,date,publish_at,created_at', {
     method:'POST',
     prefer:'return=representation',
     headers:{'Prefer':'return=representation'},
@@ -159,7 +159,7 @@ async function sbInsert(table, row){
   });
 }
 async function sbUpdate(table, row, eqField, eqVal){
-  const sel = table==='chapters' ? '&select=id,book_id,title,img,order,date,publish_at' : (table==='books' ? '&select='+BOOK_COLS : '');
+  const sel = table==='chapters' ? '&select=id,book_id,title,img,order,date,publish_at,created_at' : (table==='books' ? '&select='+BOOK_COLS : '');
   return sbFetch(table+'?'+eqField+'=eq.'+encodeURIComponent(eqVal)+sel, {
     method:'PATCH',
     prefer:'return=representation',
@@ -283,7 +283,7 @@ async function loadSiteData(){
     const fetchAllChapters=async()=>{
       const all=[],pageSize=500;
       for(let offset=0;offset<100000;offset+=pageSize){
-        const res=await safeFetch(SUPABASE_URL+'/rest/v1/chapters?select=id,book_id,title,img,order,date,publish_at&order=order,id&limit='+pageSize+'&offset='+offset);
+        const res=await safeFetch(SUPABASE_URL+'/rest/v1/chapters?select=id,book_id,title,img,order,date,publish_at,created_at&order=order,id&limit='+pageSize+'&offset='+offset);
         if(res.error)return {data:null,error:res.error};
         all.push(...res.data);
         if(res.data.length<pageSize)return {data:all,error:null};
@@ -2292,7 +2292,7 @@ async function importDocxChapters(){
       const maxOrder=Number(res.data[0]?.order)||0,date=moscowDateLabel(),batchId=dmUuid();
       _docxBatch={parsed,bookId,uid,rows:parsed.map((ch,k)=>({id:'ch'+bookId+'-'+batchId+'-'+k,book_id:bookId,title:ch.title,text:ch.text,img:null,order:maxOrder+k+1,date})),confirmed:new Set()};
     }
-    const batch=_docxBatch,cols='id,book_id,title,img,order,date,publish_at';
+    const batch=_docxBatch,cols='id,book_id,title,img,order,date,publish_at,created_at';
     for(let i=0;i<batch.rows.length;i+=20){
       if(currentUser?.uid!==uid||_docxParsed!==parsed||Number(document.getElementById('admin-chapter-book').value)!==bookId)throw new Error('Импорт остановлен: изменился аккаунт, файл или произведение.');
       const chunk=batch.rows.slice(i,i+20).filter(x=>!batch.confirmed.has(x.id));
@@ -2740,6 +2740,7 @@ async function uploadForumFiles(slot){
   const files=(_forumAttachFiles[slot]||[]).slice();
   const uid=currentUser?.uid;if(!uid)throw new Error('Войдите в аккаунт');
   if(!files.length) return [];
+  if(files.length>6)throw new Error('Можно прикрепить не более шести изображений.');
   const media=[];
   for(const f of files){
     if(f.size>MAX_FILE_MB*1024*1024)throw new Error('Файл «'+f.name+'» больше '+MAX_FILE_MB+' МБ.');
@@ -3093,6 +3094,22 @@ function _parseDateRu(dateStr){
   const d=Date.UTC(+p[2],mo[p[1]],+p[0])-10800000;
   return Number.isFinite(d)?d:0;
 }
+function chapterNotifTs(c){
+  const created=c.created_at?Date.parse(c.created_at):NaN;
+  const published=c.publish_at?Date.parse(c.publish_at):NaN;
+  const precise=Math.max(Number.isFinite(created)?created:0,Number.isFinite(published)?published:0);
+  return precise||_parseDateRu(c.date);
+}
+function chapterNotifSeen(uid){
+  const key='notif_last_seen_exact_'+uid;
+  const stored=localStorage.getItem(key);
+  if(stored!==null&&Number.isFinite(Number(stored))&&Number(stored)>0)return Number(stored);
+  // The old exact visit time is more reliable than its midnight-based chapter watermark.
+  const legacy=Number(localStorage.getItem('notif_seen_'+uid));
+  const seen=Number.isFinite(legacy)&&legacy>0?legacy:Date.now();
+  localStorage.setItem(key,String(seen));
+  return seen;
+}
 let _replyNotifs=[];
 async function loadNotifs(){
   if(!currentUser)return;
@@ -3102,22 +3119,12 @@ async function loadNotifs(){
     const allChaps=getData('chapters',[]).filter(c=>!isScheduled(c));
     const subs=getSubs();
     const books=getData('books',[]).filter(b=>!subs.length||subs.some(x=>String(x)===String(b.id)));
-    const lastByBook=[];
-    for(const bk of books){
-      const chs=allChaps.filter(c=>String(c.book_id)===String(bk.id));
-      chs.sort((a,b)=>(b.order||0)-(a.order||0));
-      lastByBook.push(...chs.slice(0,3));
-    }
-    lastByBook.sort((a,b)=>{
-      const da=_parseDateRu(a.date), db=_parseDateRu(b.date);
-      if(db!==da)return db-da;
-      return (b.order||0)-(a.order||0);
-    });
-    _notifs=lastByBook.slice(0,20);
-    const seenKey='notif_seen_'+uid;
-    if(!localStorage.getItem(seenKey)) localStorage.setItem(seenKey, Date.now());
-    const lastSeen=parseInt(localStorage.getItem('notif_last_seen_ts_'+uid)||localStorage.getItem(seenKey)||'0');
-    newCh=_notifs.filter(c=>_parseDateRu(c.date)>lastSeen).length;
+    const bookIds=new Set(books.map(b=>String(b.id)));
+    const eligible=allChaps.filter(c=>bookIds.has(String(c.book_id)));
+    eligible.sort((a,b)=>chapterNotifTs(b)-chapterNotifTs(a)||(b.order||0)-(a.order||0)||String(a.id).localeCompare(String(b.id)));
+    _notifs=eligible.slice(0,20);
+    const lastSeen=chapterNotifSeen(uid);
+    newCh=eligible.filter(c=>chapterNotifTs(c)>lastSeen).length;
   }catch(e){ console.warn('loadNotifs chapters:', e); }
   try{
     const {data:reps,error}=await sb.from('comments').select('id,nickname,text,book_id,chapter_id,created_at,reply_to_text')
@@ -3147,10 +3154,13 @@ async function openNotifModal(){
   const uid=currentUser.uid;
   await loadNotifs();
   if(currentUser?.uid!==uid||!document.getElementById('notif-modal').classList.contains('active'))return;
-  const maxDateTs=_notifs.reduce((mx,c)=>Math.max(mx,_parseDateRu(c.date)),0);
-  try{localStorage.setItem('notif_seen_'+uid, Date.now());
-  if(maxDateTs) localStorage.setItem('notif_last_seen_ts_'+uid, maxDateTs);
-  localStorage.setItem('notif_rep_seen_'+uid, Date.now());}catch(_){}
+  const maxDateTs=_notifs.reduce((mx,c)=>Math.max(mx,chapterNotifTs(c)),0);
+  try{
+    // Do not advance to the current wall-clock time when the catalog is cached or incomplete.
+    const seen=chapterNotifSeen(uid);
+    if(maxDateTs>seen)localStorage.setItem('notif_last_seen_exact_'+uid,String(maxDateTs));
+    localStorage.setItem('notif_rep_seen_'+uid, Date.now());
+  }catch(_){}
   const badge=document.getElementById('notif-badge'); if(badge)badge.style.display='none';
   const books=getData('books',[]);
   const close="document.getElementById('notif-modal').classList.remove('active');";
@@ -3169,7 +3179,7 @@ async function openNotifModal(){
   }
   if(!getSubs().length) html+='<div style="font-size:0.82rem;color:var(--muted);margin-bottom:10px">Показаны все книги. Нажмите «🔔 Подписаться» на странице книги, чтобы видеть только нужные.</div>';
   if(!_notifs.length && !_replyNotifs.length){ body.innerHTML='<div style="color:var(--muted);padding:16px;text-align:center">Нет уведомлений</div>'; return; }
-  html+=_notifs.slice(0,15).map(c=>{
+  html+=_notifs.map(c=>{
     const b=books.find(bk=>String(bk.id)===String(c.book_id))||{};
     return '<div style="display:flex;align-items:center;gap:12px;padding:12px 0;border-bottom:1px solid var(--divider);cursor:pointer" onclick="'+close+'openChapterById('+Number(c.book_id)+',\''+jsq(c.id)+'\')">'+
       '<span style="font-size:1.4rem">📖</span>'+

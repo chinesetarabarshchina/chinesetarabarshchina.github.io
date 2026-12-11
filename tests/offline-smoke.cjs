@@ -4,13 +4,14 @@ const fs=require('node:fs');
 const http=require('node:http');
 const path=require('node:path');
 const {chromium}=require('playwright');
+async function until(page,fn){for(let i=0;i<80;i++){if(await page.evaluate(fn))return;await new Promise(r=>setTimeout(r,100));}throw Error('Reader condition did not become true');}
 const root=path.resolve(__dirname,'..');
 const mime={'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.json':'application/json','.webmanifest':'application/manifest+json','.png':'image/png'};
 let serverOffline=false;
 const server=http.createServer((req,res)=>{
  if(serverOffline){res.writeHead(503,{'Cache-Control':'no-store'});res.end('Offline fixture');return;}
  const url=new URL(req.url,'http://127.0.0.1');
- if(url.pathname==='/test-online.html'){res.setHeader('content-type','text/html');res.end('<!doctype html><html><body><p>Online fixture</p><script src="/site-boot.js?v=20261211-15"></script></body></html>');return;}
+ if(url.pathname==='/test-online.html'){res.setHeader('content-type','text/html');res.end('<!doctype html><html><body><p>Online fixture</p><script src="/site-boot.js?v=20261211-16"></script></body></html>');return;}
  const file=path.resolve(root,'.'+(url.pathname==='/'?'/index.html':url.pathname));
  if(!file.startsWith(root+path.sep)||!fs.existsSync(file)||!fs.statSync(file).isFile()){res.writeHead(404);res.end();return;}
  res.setHeader('content-type',mime[path.extname(file)]||'application/octet-stream');
@@ -42,7 +43,7 @@ const server=http.createServer((req,res)=>{
    const png='data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZsAAAAASUVORK5CYII=';
    await L.save(scope,b,{id:'two',title:'Chapter 2',rank:1},'PRIVATE SECOND',png);
    await L.setPosition(L.PUBLIC,1,'free',0,4);
-   await L.save(scope,b,{id:'one',title:'Chapter 1',rank:0},'PRIVATE FIRST');
+   await L.save(scope,b,{id:'one',title:'Chapter 1',rank:0},'PRIVATE FIRST\n\n'+('Long paragraph, keep reading. '.repeat(350))+'\n\nLast paragraph. '+('End of chapter. '.repeat(100)));
    await L.setPosition(scope,2,'two',0);
    const request=r=>new Promise((ok,fail)=>{r.onsuccess=()=>ok(r.result);r.onerror=()=>fail(r.error);});
    const db=await request(indexedDB.open('tarabar-offline-v1',1));
@@ -73,12 +74,19 @@ const server=http.createServer((req,res)=>{
   await page.locator('#focus').click();
   await page.getByRole('button',{name:'← Предыдущая'}).click();
   await page.locator('#text').getByText('PRIVATE FIRST').waitFor();
+  await page.evaluate(()=>{const p=document.querySelectorAll('#text p')[1],r=p.getBoundingClientRect();window.scrollTo(0,r.top+window.scrollY+r.height*.54-window.innerHeight*.25);});
+  await until(page,()=>{const keys=Object.keys(localStorage).filter(k=>k.startsWith('offline-pos-v4:'));return keys.some(k=>{const p=JSON.parse(localStorage.getItem(k));return p.id==='one'&&p.para===1&&p.fraction>.45&&p.fraction<.65;});});
+  await page.reload();
+  await page.locator('#text').getByText('PRIVATE FIRST').waitFor();
+  await until(page,()=>{const p=document.querySelectorAll('#text p')[1];if(!p)return false;const r=p.getBoundingClientRect(),f=(window.innerHeight*.25-r.top)/r.height;return f>.45&&f<.65;});
+  console.log('PASS: offline reload restores a point halfway through a long paragraph');
+
   console.log('PASS: cold offline navigation, resume chapter, previous chapter');
   const second=await context.newPage();await second.goto(origin+'/offline.html');
   await second.evaluate(()=>{
     const L=window.OfflineLibrary;localStorage.setItem(L.AUTH,JSON.stringify({user:{id:'22222222-2222-4222-8222-222222222222'}}));L.invalidate('22222222-2222-4222-8222-222222222222');
   });
-  await page.waitForFunction(()=>document.getElementById('reader').hidden&&document.getElementById('text').textContent==='');
+  await until(page,()=>document.getElementById('reader').hidden&&document.getElementById('text').textContent==='');
   const blocked=await second.evaluate(async scope=>{try{await window.OfflineLibrary.read(scope,2,'one');return false;}catch(_){return true;}},result.scope);
   assert.equal(blocked,true);
   assert.equal(await second.evaluate(async()=>!!(await window.OfflineLibrary.position(window.OfflineLibrary.PUBLIC,1))),false);

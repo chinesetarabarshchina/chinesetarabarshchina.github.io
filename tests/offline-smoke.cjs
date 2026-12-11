@@ -10,6 +10,7 @@ let serverOffline=false;
 const server=http.createServer((req,res)=>{
  if(serverOffline){res.writeHead(503,{'Cache-Control':'no-store'});res.end('Offline fixture');return;}
  const url=new URL(req.url,'http://127.0.0.1');
+ if(url.pathname==='/test-online.html'){res.setHeader('content-type','text/html');res.end('<!doctype html><html><body><p>Online fixture</p><script src="/site-boot.js?v=20261211-15"></script></body></html>');return;}
  const file=path.resolve(root,'.'+(url.pathname==='/'?'/index.html':url.pathname));
  if(!file.startsWith(root+path.sep)||!fs.existsSync(file)||!fs.statSync(file).isFile()){res.writeHead(404);res.end();return;}
  res.setHeader('content-type',mime[path.extname(file)]||'application/octet-stream');
@@ -58,6 +59,18 @@ const server=http.createServer((req,res)=>{
   await page.getByRole('heading',{name:'Офлайн-библиотека'}).waitFor({timeout:15000}).catch(async e=>{console.error('Offline launch URL:',page.url(),'body:',(await page.locator('body').innerText()).slice(0,500));throw e;});
   await page.locator('.book').filter({hasText:'Private fixture'}).getByRole('button',{name:'Продолжить чтение'}).click();
   await page.locator('#text').getByText('PRIVATE SECOND').waitFor();await page.locator('#text img').waitFor();assert.match(await page.locator('#text img').getAttribute('src'),/^data:image\/png/);
+  await page.locator('#settings-toggle').click();
+  await page.locator('#theme').selectOption('black');
+  await page.locator('#family').selectOption('sans');
+  await page.locator('#large').click();
+  await page.locator('#line').fill('2');
+  await page.locator('#line').dispatchEvent('change');
+  assert.equal(await page.locator('html').getAttribute('data-theme'),'black');
+  assert.equal(await page.locator('#text').evaluate(el=>getComputedStyle(el).fontSize),'21px');
+  assert.equal(await page.locator('#text').evaluate(el=>getComputedStyle(el).lineHeight),'42px');
+  await page.locator('#focus').click();
+  assert.equal(await page.locator('html').evaluate(el=>el.classList.contains('focus-reading')),true);
+  await page.locator('#focus').click();
   await page.getByRole('button',{name:'← Предыдущая'}).click();
   await page.locator('#text').getByText('PRIVATE FIRST').waitFor();
   console.log('PASS: cold offline navigation, resume chapter, previous chapter');
@@ -76,5 +89,13 @@ const server=http.createServer((req,res)=>{
   const cached=await second.evaluate(async()=>{const out=[];for(const k of await caches.keys())for(const req of await(await caches.open(k)).keys())out.push(new URL(req.url).pathname);return out;});
   assert.ok(cached.includes('/offline.html'));assert.ok(!cached.includes('/pay.html'));assert.ok(cached.every(p=>!p.includes('/rest/v1/')));
   console.log('PASS: only static shell cached, no payment or REST responses');
+  assert.equal(await second.locator('html').getAttribute('data-theme'),'black');
+  serverOffline=false;await context.setOffline(false);
+  const live=await context.newPage();await live.goto(origin+'/test-online.html');await live.getByText('Online fixture').waitFor();
+  await live.evaluate(()=>{window.prepareOfflineTransition=async()=>{sessionStorage.setItem('test-offline-switch','yes');};});
+  serverOffline=true;await context.setOffline(true);
+  await live.waitForURL('**/offline.html',{timeout:15000});await live.getByRole('heading',{name:'Офлайн-библиотека'}).waitFor();
+  assert.equal(await live.evaluate(()=>sessionStorage.getItem('test-offline-switch')),'yes');
+  console.log('PASS: reading preferences persist and active online page switches offline');
  }finally{if(browser)await browser.close();await new Promise(r=>server.close(r));}
 })().catch(e=>{console.error(e);process.exitCode=1;});

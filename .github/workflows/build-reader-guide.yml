@@ -1,0 +1,24 @@
+name: Build reader guide PDF
+on:
+  push:
+    branches: [offline-access-guide-v5]
+    paths: ['reader-guide.html', '.github/workflows/build-reader-guide.yml']
+permissions:
+  contents: write
+jobs:
+  pdf:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: offline-access-guide-v5
+      - run: |
+          python3 -m pip install --disable-pip-version-check weasyprint==68.0
+          python3 -c "from weasyprint import HTML; HTML(filename='reader-guide.html').write_pdf('reader-guide.pdf')"
+          test -s reader-guide.pdf
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add reader-guide.pdf
+          git commit -m "Publish printable reader guide"
+          git push origin HEAD:offline-access-guide-v5

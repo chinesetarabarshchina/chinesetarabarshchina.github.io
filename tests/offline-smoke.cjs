@@ -93,7 +93,7 @@ const server=http.createServer((req,res)=>{
   assert.equal(await page.locator('.page-controls span').innerText(),'Стр. 2 / '+pages);
   await page.getByRole('button',{name:'Следующая страница',exact:true}).click();
   assert.equal(await pagination.inputValue(),'3');
-  await page.locator('.page-viewport').dispatchEvent('touchstart',{touches:[{clientX:240,clientY:100}]});await page.locator('.page-viewport').dispatchEvent('touchend',{changedTouches:[{clientX:140,clientY:100}]});assert.equal(await pagination.inputValue(),'4');
+  await page.locator('.page-viewport').evaluate(el=>{const start=new Event('touchstart',{bubbles:true});Object.defineProperty(start,'touches',{value:[{clientX:240,clientY:100}]});el.dispatchEvent(start);const end=new Event('touchend',{bubbles:true});Object.defineProperty(end,'changedTouches',{value:[{clientX:140,clientY:100}]});el.dispatchEvent(end);});assert.equal(await pagination.inputValue(),'4');
   await pagination.fill('3');await pagination.dispatchEvent('input');
   await page.getByRole('button',{name:'Предыдущая страница',exact:true}).click();
   assert.equal(await pagination.inputValue(),'2');

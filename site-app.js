@@ -3749,12 +3749,12 @@ onSiteDomReady(()=>{
 // Offline download never passes an access code or trusts local unlock flags.
 let offlineDownloadBusy=false;
 function offlineStatus(bookId,msg){const el=document.getElementById('offline-save-status');if(el&&String(currentBookId)===String(bookId))el.textContent=msg;}
-async function offlineRpc(chId,token){
+async function offlineRpc(chId,token,privateCopy=false){
  const ctrl=new AbortController(),timer=setTimeout(()=>ctrl.abort(),20000);
  try{
-  const res=await fetch(SUPABASE_URL+'/rest/v1/rpc/get_chapter_text',{method:'POST',cache:'no-store',credentials:'omit',signal:ctrl.signal,headers:{apikey:SUPABASE_ANON_KEY,Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify({p_chapter_id:String(chId),p_code:null})});
+  const res=await fetch(SUPABASE_URL+'/rest/v1/rpc/'+(privateCopy?'get_offline_chapter':'get_chapter_text'),{method:'POST',cache:'no-store',credentials:'omit',signal:ctrl.signal,headers:{apikey:SUPABASE_ANON_KEY,Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify(privateCopy?{p_chapter_id:String(chId)}:{p_chapter_id:String(chId),p_code:null})});
   const data=await res.json().catch(()=>null);
-  if(!res.ok){const m=String(data?.message||'');if(m.includes('rate_limited'))throw new Error('Достигнут серверный лимит. Уже сохранённые главы доступны. Продолжите загрузку после восстановления лимита (30 глав за 10 минут, 300 за сутки).');if(/no_access|not_published/.test(m))throw new Error('Доступ к главе не подтверждён сервером.');throw new Error('Сервер не выдал главу. Проверьте подключение и повторите.');}
+  if(!res.ok){const m=String(data?.message||'');if(m.includes('rate_limited'))throw new Error('Достигнут серверный лимит. Уже сохранённые главы доступны. Продолжите загрузку после восстановления лимита: '+(privateCopy?'160 глав за 10 минут, 300 за сутки':'лимит бесплатного доступа')+'.');if(/no_access|not_published/.test(m))throw new Error('Доступ к главе не подтверждён сервером.');throw new Error('Сервер не выдал главу. Проверьте подключение и повторите.');}
   const row=Array.isArray(data)?data[0]:data;
   if(!row||typeof row.text!=='string'||!row.text.trim()||row.text==='__NO_ACCESS__')throw new Error('Сервер не подтвердил доступ к главе.');
   return {text:row.text,img:row.img};
@@ -3829,12 +3829,11 @@ async function saveOfflineBook(bookId){
   const missing=target.filter(c=>!existing.has(String(c.id)));
   saved=target.length-missing.length;
   if(!missing.length){if(privateCopy){const refreshed=await loadAccess();if(!refreshed)throw new Error('Не удалось обновить срок доступа.');}if(startUid&&currentUser?.uid===startUid){const p=getRP()['pos_'+bookId];if(p)await L.importPosition(owner,String(bookId),p);}offlineStatus(bookId,'Все '+target.length+' глав уже сохранены. Откройте офлайн-библиотеку.');return;}
-  // Existing rate limits stay intact: do not parallelize or retry access/rate errors.
+  // Paid offline RPC has separate owner-only quotas and server-side watermark; do not parallelize or retry access/rate errors.
   for(const c of missing){
     guard();offlineStatus(bookId,'Сохранено '+saved+' из '+target.length+' глав…');
-    const full=await offlineRpc(c.id,token);guard();
-    let plain=full.text;const image=await offlineImage(full.img);guard();if(full.img&&!image)imagesMissed++;
-    if(privateCopy){const wm=wmEncode(String(startUid).replace(/-/g,''));plain=plain.split('\n\n').map((p,i)=>i%4===0?p+wm:p).join('\n\n');}
+    const full=await offlineRpc(c.id,token,privateCopy);guard();
+    const plain=full.text;const image=await offlineImage(full.img);guard();if(full.img&&!image)imagesMissed++;
     await L.save(owner,{id:bookId,title:book.title,author:book.author,total:target.length,preview},c,plain,image);guard();saved++;
   }
   if(startUid&&currentUser?.uid===startUid){const p=getRP()['pos_'+bookId];if(p)await L.importPosition(owner,String(bookId),p);}

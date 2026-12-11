@@ -629,6 +629,7 @@ async function syncOfflineReader(uid){
    if(k.startsWith('pos_')){const b=k.slice(4);if(Number(v?.t)>Number(rp[k]?.t||0)){rp[k]=v;rp['last_'+b]=remote['last_'+b]||v.ch;}}
    else if(/^\d+$/.test(k))rp[k]=Math.max(Number(rp[k])||0,Number(v)||0);
   }
+  for(const [book,p] of Object.entries(readerLocalMap('_readPos'))){if(currentUser?.uid!==uid)return;if(p?.ch&&Number(p.t)>Number(remote['pos_'+book]?.t||0))await sendReaderPosition(uid,book,p);}
   for(const p of await L.pendingPositions(uid)){
    if(currentUser?.uid!==uid)return;
    const key='pos_'+p.book,entry={ch:p.id,p:p.para||0,t:p.at};
@@ -648,6 +649,7 @@ async function markRead(bookId,chapIdx,chId){
   const uid=currentUser.uid,rp=getRP();
   if(chId==null)return;
   const entry={ch:String(chId),p:getReadPos(bookId,chId),t:Date.now()};
+  try{const positions=readerLocalMap('_readPos');positions[bookId]=entry;localStorage.setItem(readerStorageKey('_readPos'),JSON.stringify(positions));}catch(_){}
   rp['last_'+bookId]=String(chId);rp['pos_'+bookId]=entry;
   if(!rp[bookId]||rp[bookId]<chapIdx+1) rp[bookId]=chapIdx+1;
   _cache['rp']=rp;
@@ -3826,7 +3828,7 @@ async function saveOfflineBook(bookId){
   const existing=new Set((await L.chapters(owner,String(bookId))).map(c=>c.id));
   const missing=target.filter(c=>!existing.has(String(c.id)));
   saved=target.length-missing.length;
-  if(!missing.length){if(privateCopy){const refreshed=await loadAccess();if(!refreshed)throw new Error('Не удалось обновить срок доступа.');}offlineStatus(bookId,'Все '+target.length+' глав уже сохранены. Откройте офлайн-библиотеку.');return;}
+  if(!missing.length){if(privateCopy){const refreshed=await loadAccess();if(!refreshed)throw new Error('Не удалось обновить срок доступа.');}if(startUid&&currentUser?.uid===startUid){const p=getRP()['pos_'+bookId];if(p)await L.importPosition(owner,String(bookId),p);}offlineStatus(bookId,'Все '+target.length+' глав уже сохранены. Откройте офлайн-библиотеку.');return;}
   // Existing rate limits stay intact: do not parallelize or retry access/rate errors.
   for(const c of missing){
     guard();offlineStatus(bookId,'Сохранено '+saved+' из '+target.length+' глав…');

@@ -24,3 +24,5 @@ mark[data-annotation-color]{color:inherit;border-radius:2px;box-decoration-break
 html.focus-reading #reader-bar #notes-toggle{display:none}html.focus-reading #notes-panel{display:none}
 
 #search-panel{border:1px solid var(--border);background:var(--panel);border-radius:12px;padding:12px;margin:12px 0}.search-controls{display:flex;align-items:center;gap:6px;min-width:0;margin:8px 0}.search-controls input{font:inherit;min-width:0;flex:1;background:var(--bg);color:var(--ink);border:1px solid var(--border);border-radius:8px;padding:8px}#search-results{display:grid;gap:8px}.search-result{text-align:left;overflow-wrap:anywhere;white-space:normal}.search-result strong,.search-result span{display:block}.search-result span{font-size:.87rem;font-weight:400;margin-top:3px}#search-status{font-size:.85rem}#book-page-nav input[type=range]{width:100%;accent-color:var(--accent)}#book-page-nav label{display:block}html.focus-reading #search-panel{display:none}
+
+.annotation-excerpt{border-left:3px solid var(--accent);padding-left:9px;white-space:pre-wrap;overflow-wrap:anywhere}

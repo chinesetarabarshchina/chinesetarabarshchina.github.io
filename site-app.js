@@ -1396,24 +1396,24 @@ function applyRS(preserve=false){
  const c=document.getElementById('chapter-content');if(!c)return;
  const pg=setupOnlinePager(),a=preserve&&_posChapter?currentReadAnchor():null;
  const clamp=(v,d,min,max)=>Number.isFinite(Number(v))?Math.max(min,Math.min(max,Number(v))):d;
- RS.fontSize=clamp(RS.fontSize,18,12,74);RS.lineHeight=clamp(RS.lineHeight,2.05,1,2.6);RS.weight=clamp(RS.weight,400,400,700);RS.margin=clamp(RS.margin,12,0,48);RS.paragraph=clamp(RS.paragraph,1,.4,1.6);
+ RS.fontSize=clamp(RS.fontSize,18,12,74);RS.lineHeight=clamp(RS.lineHeight,2.05,1,2.6);RS.weight=clamp(RS.weight,400,400,700);RS.brightness=clamp(RS.brightness,100,50,100);RS.margin=clamp(RS.margin,12,0,48);RS.paragraph=clamp(RS.paragraph,1,.4,1.6);
  if(!Object.prototype.hasOwnProperty.call(onlineFonts,RS.fontFamily))RS.fontFamily='serif';
  if(!['left','justify','right'].includes(RS.alignment))RS.alignment='justify';
  if(!['vertical','horizontal'].includes(RS.mode))RS.mode='vertical';
  if(!['site','light','sepia','dark','black'].includes(RS.readerTheme))RS.readerTheme='site';
- c.style.fontSize=RS.fontSize+'px';c.style.lineHeight=RS.lineHeight;c.style.fontFamily=onlineFonts[RS.fontFamily];c.style.fontWeight=RS.weight;c.style.setProperty('--page-inset',RS.margin+'px');
+ c.style.fontSize=RS.fontSize+'px';c.style.lineHeight=RS.lineHeight;c.style.fontFamily=onlineFonts[RS.fontFamily];c.style.fontWeight=RS.weight;c.style.filter='brightness('+(RS.brightness/100)+')';c.style.setProperty('--page-inset',RS.margin+'px');
  c.style.paddingInline=RS.margin+'px';c.style.backgroundColor=onlineColors[RS.readerTheme]?.[0]||'';c.style.color=onlineColors[RS.readerTheme]?.[1]||'';
  c.querySelectorAll('p').forEach(p=>{p.style.fontSize=RS.fontSize+'px';p.style.lineHeight=RS.lineHeight;p.style.textAlign=RS.alignment;p.style.marginBottom=RS.paragraph+'em';});
  if(c.parentElement?.classList.contains('page-viewport'))c.parentElement.style.setProperty('--page-inset',RS.margin+'px');
  if(pg){pg.mode(RS.mode==='horizontal',{para:a?.p||0,fraction:a?.f||0});}
  try{localStorage.setItem('rs',JSON.stringify(RS));}catch(_){}
- for(const [id,key] of Object.entries({'rs-mode':'mode','rs-weight':'weight','rs-margin':'margin','rs-align':'alignment','rs-family':'fontFamily','rs-line':'lineHeight','rs-size':'fontSize','rs-theme':'readerTheme','rs-paragraph':'paragraph'})){const e=document.getElementById(id);if(e)e.value=String(RS[key]);}
+ for(const [id,key] of Object.entries({'rs-mode':'mode','rs-weight':'weight','rs-brightness':'brightness','rs-margin':'margin','rs-align':'alignment','rs-family':'fontFamily','rs-line':'lineHeight','rs-size':'fontSize','rs-theme':'readerTheme','rs-paragraph':'paragraph'})){const e=document.getElementById(id);if(e)e.value=String(RS[key]);}
  const fv=document.getElementById('rs-fv');if(fv)fv.textContent=RS.fontSize+'px';
  if(a){if(pg?.isEnabled())pg.restore(a.p,a.f);else{const p=c.querySelector('p[data-p="'+a.p+'"]');if(p){const r=p.getBoundingClientRect();window.scrollTo(0,Math.max(0,r.top+window.scrollY+r.height*a.f-window.innerHeight*.25));}}flushReadPosition();}
 }
 function bindReaderControls(){
- const fields={'rs-mode':'mode','rs-weight':'weight','rs-margin':'margin','rs-align':'alignment','rs-family':'fontFamily','rs-line':'lineHeight','rs-size':'fontSize','rs-theme':'readerTheme','rs-paragraph':'paragraph'};
- for(const [id,key] of Object.entries(fields)){const e=document.getElementById(id);if(e)e.onchange=()=>{RS[key]=['weight','margin','lineHeight','fontSize','paragraph'].includes(key)?Number(e.value):e.value;applyRS(true);};}
+ const fields={'rs-mode':'mode','rs-weight':'weight','rs-brightness':'brightness','rs-margin':'margin','rs-align':'alignment','rs-family':'fontFamily','rs-line':'lineHeight','rs-size':'fontSize','rs-theme':'readerTheme','rs-paragraph':'paragraph'};
+ for(const [id,key] of Object.entries(fields)){const e=document.getElementById(id);if(e)e.onchange=()=>{RS[key]=['weight','margin','lineHeight','fontSize','paragraph','brightness'].includes(key)?Number(e.value):e.value;applyRS(true);};}
 }
 function toggleReaderNight(){
   const isNight=_currentTheme==='dark'||_currentTheme==='night';
@@ -1461,6 +1461,7 @@ async function _openChapterInner(bookId,chapIdx){
     '<label>Тема<select id="rs-theme"><option value="site">Как на сайте</option><option value="light">Светлая</option><option value="sepia">Сепия</option><option value="dark">Тёмная</option><option value="black">Чёрная</option></select></label>'+
     '<label>Шрифт<select id="rs-family"><option value="serif">Книжный</option><option value="sans">Arial</option><option value="system">Системный</option><option value="times">Times New Roman</option><option value="verdana">Verdana</option><option value="mono">Моноширинный</option></select></label>'+
     '<label>Размер<input id="rs-size" type="number" min="12" max="74" step="1"></label>'+
+    '<label>Яркость страницы<input id="rs-brightness" type="range" min="50" max="100" step="5"></label>'+
     '<label>Жирность<input id="rs-weight" type="range" min="400" max="700" step="100"></label>'+
     '<label>Интервал<input id="rs-line" type="number" min="1" max="2.6" step="0.05"></label>'+
     '<label>Выравнивание<select id="rs-align"><option value="left">Слева</option><option value="justify">По ширине</option><option value="right">Справа</option></select></label>'+
@@ -1629,7 +1630,7 @@ function updateReadProgress(){
   if(!pg||!pg.classList.contains('active')){ bar.style.display='none'; return; }
   const content=document.getElementById('chapter-content');
   const start=content.offsetTop, end=start+content.offsetHeight-window.innerHeight;
-  const pct=end<=start?100:Math.min(100,Math.max(0,(window.scrollY-start)/(end-start)*100));
+  const pct=onlinePager?.isEnabled()?onlinePager.progress():end<=start?100:Math.min(100,Math.max(0,(window.scrollY-start)/(end-start)*100));
   bar.style.display='block'; bar.style.width=pct+'%';
 }
 function showPageRaw(name){

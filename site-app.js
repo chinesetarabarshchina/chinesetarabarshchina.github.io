@@ -581,6 +581,8 @@ async function handleAuthChange(event, session){
     _cache['subs'] = (profile && Array.isArray(profile.subscriptions)) ? profile.subscriptions : [];
     await loadAccess();
     if(_liveAccessToken?.user?.id!==u.id||currentUser?.uid!==u.id)return;
+    await syncOfflineReader(u.id);
+    if(_liveAccessToken?.user?.id!==u.id||currentUser?.uid!==u.id)return;
     closeAuthModal(); renderNav(); showAdminBars(currentUser.role==='admin');
     // Очищаем поля формы входа
     try{document.getElementById('login-password').value='';document.getElementById('login-msg').innerHTML='';}catch(_){}
@@ -604,14 +606,52 @@ async function handleAuthChange(event, session){
 function getRP(){ return _cache['rp']||{}; }
 function readerStorageKey(base){return currentUser?.uid?base+':'+currentUser.uid:base;}
 function readerLocalMap(base){try{const data=JSON.parse(localStorage.getItem(readerStorageKey(base))||'{}');return data&&typeof data==='object'&&!Array.isArray(data)?data:{};}catch(_){return {};}}
+async function sendReaderPosition(uid,bookId,entry){
+ if(!uid||currentUser?.uid!==uid||!entry?.ch)return false;
+ try{
+  const {data,error}=await sb.rpc('save_reader_position',{p_book_id:Number(bookId),p_chapter_id:String(entry.ch),p_para:Math.max(0,Math.min(1000000,Math.floor(Number(entry.p)||0))),p_at:Math.floor(Number(entry.t)||Date.now())});
+  if(error||!data||currentUser?.uid!==uid)return false;
+  const rp=getRP(),key='pos_'+bookId,remote=data[key];
+  if(remote&&Number(remote.t)>=Number(rp[key]?.t||0)){rp[key]=remote;rp['last_'+bookId]=data['last_'+bookId];}
+  rp[bookId]=Math.max(Number(rp[bookId])||0,Number(data[bookId])||0);_cache['rp']=rp;
+  return true;
+ }catch(_){return false;}
+}
+let offlineSyncBusy=false;
+async function syncOfflineReader(uid){
+ const L=window.OfflineLibrary;if(!L||offlineSyncBusy||currentUser?.uid!==uid||!navigator.onLine)return;
+ offlineSyncBusy=true;
+ try{
+  const {data,error}=await sb.from('users').select('read_progress,banned').eq('id',uid).maybeSingle();
+  if(error||!data||data.banned||currentUser?.uid!==uid)return;
+  const remote=data.read_progress||{},rp=getRP();
+  for(const [k,v] of Object.entries(remote)){
+   if(k.startsWith('pos_')){const b=k.slice(4);if(Number(v?.t)>Number(rp[k]?.t||0)){rp[k]=v;rp['last_'+b]=remote['last_'+b]||v.ch;}}
+   else if(/^\d+$/.test(k))rp[k]=Math.max(Number(rp[k])||0,Number(v)||0);
+  }
+  for(const p of await L.pendingPositions(uid)){
+   if(currentUser?.uid!==uid)return;
+   const key='pos_'+p.book,entry={ch:p.id,p:p.para||0,t:p.at};
+   if(Number(entry.t)>Number(rp[key]?.t||0)){rp[key]=entry;rp['last_'+p.book]=entry.ch;}
+   if(Number(entry.t)>Number(remote[key]?.t||0))await sendReaderPosition(uid,p.book,entry);
+  }
+  for(const b of await L.list()){
+   if(currentUser?.uid!==uid)return;
+   const p=getRP()['pos_'+b.id];if(p)await L.importPosition(b.owner,b.id,p);
+  }
+ }catch(e){console.warn('offline reader sync:',e);}
+ finally{offlineSyncBusy=false;}
+}
 async function markRead(bookId,chapIdx,chId){
   try{const lc=readerLocalMap('_lastCh');lc[bookId]=String(chId);localStorage.setItem(readerStorageKey('_lastCh'),JSON.stringify(lc));}catch(_){}
   if(!currentUser)return;
-  const rp=getRP();
-  if(chId!=null) rp['last_'+bookId]=String(chId);
+  const uid=currentUser.uid,rp=getRP();
+  if(chId==null)return;
+  const entry={ch:String(chId),p:getReadPos(bookId,chId),t:Date.now()};
+  rp['last_'+bookId]=String(chId);rp['pos_'+bookId]=entry;
   if(!rp[bookId]||rp[bookId]<chapIdx+1) rp[bookId]=chapIdx+1;
   _cache['rp']=rp;
-  await sb.from('users').update({read_progress:rp}).eq('id', currentUser.uid);
+  await sendReaderPosition(uid,bookId,entry);
 }
 function bookProgress(bookId){
   const total=getChapters(bookId).length;
@@ -1546,7 +1586,7 @@ function saveReadPosThrottled(){
       const rp=getRP(); rp['pos_'+bookId]=entry; _cache['rp']=rp;
       clearTimeout(_posDbTimer);
       const uid=currentUser.uid,snapshot=JSON.parse(JSON.stringify(rp));
-      _posDbTimer=setTimeout(()=>{_posDbTimer=null;if(currentUser?.uid===uid)sb.from('users').update({read_progress:JSON.parse(JSON.stringify(getRP()))}).eq('id',uid).then(()=>{}).catch(()=>{});},8000);
+      _posDbTimer=setTimeout(()=>{_posDbTimer=null;if(currentUser?.uid===uid)sendReaderPosition(uid,bookId,entry);},8000);
     }
   },400);
 }
@@ -1572,7 +1612,7 @@ function showPosToast(){
   t.innerHTML='<span>📖 Продолжаем с места, где вы остановились</span><button class="btn-sm" onclick="window.scrollTo({top:0,behavior:\'smooth\'});this.parentNode.remove()">В начало</button>';
   clearTimeout(t._h); t._h=setTimeout(()=>{ if(t.parentNode) t.remove(); },5000);
 }
-document.addEventListener('visibilitychange',()=>{ if(document.hidden && currentUser && _posDbTimer){ clearTimeout(_posDbTimer); _posDbTimer=null; sb.from('users').update({read_progress:getRP()}).eq('id',currentUser.uid).then(()=>{}); } });
+document.addEventListener('visibilitychange',()=>{if(document.hidden&&currentUser&&_posDbTimer&&_posChapter){clearTimeout(_posDbTimer);_posDbTimer=null;const b=_posChapter.bookId,p=getRP()['pos_'+b];if(p)sendReaderPosition(currentUser.uid,b,p);}});
 function updateReadProgress(){
   const bar=document.getElementById('read-progress'); if(!bar) return;
   const pg=document.getElementById('page-chapter');
@@ -3795,10 +3835,11 @@ async function saveOfflineBook(bookId){
     if(privateCopy){const wm=wmEncode(String(startUid).replace(/-/g,''));plain=plain.split('\n\n').map((p,i)=>i%4===0?p+wm:p).join('\n\n');}
     await L.save(owner,{id:bookId,title:book.title,author:book.author,total:target.length,preview},c,plain,image);guard();saved++;
   }
+  if(startUid&&currentUser?.uid===startUid){const p=getRP()['pos_'+bookId];if(p)await L.importPosition(owner,String(bookId),p);}
   offlineStatus(bookId,'Готово: '+saved+' глав. Теперь можно читать без интернета.'+(imagesMissed?' Не удалось сохранить иллюстрации: '+imagesMissed+'.':''));
  }catch(e){const msg=e?.message||'Ошибка загрузки';offlineStatus(bookId,(saved?'Сохранено '+saved+' гл. · ':'')+msg);if(!document.getElementById('offline-save-status')||String(currentBookId)!==String(bookId))_alert(msg);}
  finally{offlineDownloadBusy=false;if(btn)btn.disabled=false;const now=document.getElementById('offline-save-btn');if(now)now.disabled=false;}
 }
-window.addEventListener('online',()=>{if(currentUser)loadAccess().catch(()=>{});});
+window.addEventListener('online',()=>{if(currentUser){const uid=currentUser.uid;loadAccess().then(()=>{if(currentUser?.uid===uid)return syncOfflineReader(uid);}).catch(()=>{});}});
 
 window.__siteAppReady=true;

@@ -1,0 +1,42 @@
+/* Offline library: no API responses in CacheStorage. Public previews and private copies have separate scopes. */
+(function(){
+'use strict';
+const DB='tarabar-offline-v1',MARK='tarabar-offline-owner-v1',AUTH='sb-dytcthyberbwhnyyiadg-auth-token',PUBLIC='public',LEASE=30*86400000;
+let dbPromise;
+const enc=new TextEncoder(),dec=new TextDecoder();
+function req(r){return new Promise((ok,fail)=>{r.onsuccess=()=>ok(r.result);r.onerror=()=>fail(r.error);});}
+function done(t){return new Promise((ok,fail)=>{t.oncomplete=ok;t.onabort=t.onerror=()=>fail(t.error||new Error('Хранилище недоступно'));});}
+function db(){if(!dbPromise)dbPromise=new Promise((ok,fail)=>{
+ const r=indexedDB.open(DB,1);
+ r.onupgradeneeded=()=>{const d=r.result;d.createObjectStore('books',{keyPath:['owner','id']});const c=d.createObjectStore('chapters',{keyPath:['owner','book','id']});c.createIndex('book',['owner','book']);d.createObjectStore('keys');d.createObjectStore('positions',{keyPath:['owner','book']});};
+ r.onsuccess=()=>{const d=r.result;d.onversionchange=()=>{d.close();dbPromise=null;};ok(d);};r.onerror=()=>{dbPromise=null;fail(r.error);};r.onblocked=()=>{dbPromise=null;fail(new Error('Закройте другие вкладки сайта'));};
+});return dbPromise;}
+function readMark(){try{const m=JSON.parse(localStorage.getItem(MARK)||'null');return m&&typeof m.uid==='string'&&typeof m.scope==='string'&&m.scope.startsWith('private:')?m:null;}catch(_){return null;}}
+function sessionUid(){for(const name of ['localStorage','sessionStorage'])try{const a=JSON.parse(window[name].getItem(AUTH)||'null');const u=a?.user||a?.session?.user;if(typeof u?.id==='string')return u.id;}catch(_){}return null;}
+function identity(){const m=readMark();return m&&sessionUid()===m.uid?m:null;}
+function allowed(owner){return owner===PUBLIC||identity()?.scope===owner;}
+function requireOwner(owner){if(!allowed(owner))throw new Error('Аккаунт изменился. Войдите снова.');}
+async function get(store,key){const d=await db();return req(d.transaction(store).objectStore(store).get(key));}
+async function all(store){const d=await db();return req(d.transaction(store).objectStore(store).getAll());}
+async function write(store,value,key){const d=await db();if(value?.owner)requireOwner(value.owner);const t=d.transaction(store,'readwrite'),p=done(t);if(key===undefined)t.objectStore(store).put(value);else t.objectStore(store).put(value,key);await p;}
+async function purgeScope(scope){if(!scope||scope===PUBLIC)return;const d=await db(),t=d.transaction(['books','chapters','positions','keys'],'readwrite'),p=done(t);for(const n of ['books','chapters','positions']){const r=t.objectStore(n).openCursor();r.onsuccess=()=>{const c=r.result;if(c){if(c.value.owner===scope)c.delete();c.continue();}};}t.objectStore('keys').delete(scope);await p;}
+function invalidate(uid){const m=readMark();if(!m||m.uid===uid)return;try{localStorage.removeItem(MARK);}catch(_){}purgeScope(m.scope).catch(console.warn);}
+function beginPrivate(uid){if(!uid||sessionUid()!==uid)throw new Error('Войдите в аккаунт в обычном браузере.');invalidate(uid);let m=identity();if(!m){m={uid,scope:'private:'+crypto.randomUUID()};localStorage.setItem(MARK,JSON.stringify(m));if(identity()?.scope!==m.scope)throw new Error('Браузер не сохраняет сеанс.');}return m.scope;}
+async function keyFor(owner,create){requireOwner(owner);let k=await get('keys',owner);if(k||!create)return k;const candidate=await crypto.subtle.generateKey({name:'AES-GCM',length:256},false,['encrypt','decrypt']);const d=await db();requireOwner(owner);const t=d.transaction('keys','readwrite'),p=done(t),s=t.objectStore('keys');const r=s.get(owner);r.onsuccess=()=>{if(!r.result)s.add(candidate,owner);};await p;requireOwner(owner);return get('keys',owner);}
+function aad(owner,book,id){return enc.encode(JSON.stringify([owner,book,id]));}
+async function save(owner,meta,chapter,plain){
+ requireOwner(owner);const book=String(meta.id),id=String(chapter.id);const r={owner,book,id,title:String(chapter.title||'Глава'),rank:chapter.rank};
+ if(typeof plain!=='string'||!plain.trim()||plain==='__NO_ACCESS__')throw new Error('Текст главы недоступен');
+ if(owner===PUBLIC)r.text=plain;else{const k=await keyFor(owner,true);if(!k)throw new Error('Ключ недоступен');const iv=crypto.getRandomValues(new Uint8Array(12));r.iv=iv;r.cipher=await crypto.subtle.encrypt({name:'AES-GCM',iv,additionalData:aad(owner,book,id)},k,enc.encode(plain));}
+ const d=await db();requireOwner(owner);const t=d.transaction(['books','chapters'],'readwrite'),p=done(t);const b={owner,id:book,title:String(meta.title),author:String(meta.author||''),total:Number(meta.total)||0,updated:Date.now(),expires:owner===PUBLIC?0:Date.now()+LEASE,preview:!!meta.preview};t.objectStore('books').put(b);t.objectStore('chapters').put(r);await p;
+}
+async function list(){const m=identity();const rows=await all('books');return rows.filter(b=>b.owner===PUBLIC||b.owner===m?.scope).sort((a,b)=>b.updated-a.updated);}
+async function chapters(owner,book){requireOwner(owner);const d=await db(),r=await req(d.transaction('chapters').objectStore('chapters').index('book').getAll(IDBKeyRange.only([owner,String(book)])));requireOwner(owner);return r.map(({id,title,rank})=>({id,title,rank})).sort((a,b)=>a.rank-b.rank||a.id.localeCompare(b.id));}
+async function read(owner,book,id){requireOwner(owner);book=String(book);id=String(id);const b=await get('books',[owner,book]);if(!b)throw new Error('Книга не сохранена');if(owner!==PUBLIC&&(!(b.expires>Date.now())))throw new Error('Срок офлайн-доступа истёк. Подключитесь к интернету и обновите доступ.');const r=await get('chapters',[owner,book,id]);if(!r)throw new Error('Глава не сохранена');let text;if(owner===PUBLIC)text=r.text;else{const k=await keyFor(owner,false);if(!k)throw new Error('Ключ недоступен. Сохраните книгу заново.');text=dec.decode(await crypto.subtle.decrypt({name:'AES-GCM',iv:r.iv,additionalData:aad(owner,book,id)},k,r.cipher));}requireOwner(owner);return {text,title:r.title};}
+async function remove(owner,book){requireOwner(owner);book=String(book);const d=await db();requireOwner(owner);const t=d.transaction(['books','chapters','positions'],'readwrite'),p=done(t);t.objectStore('books').delete([owner,book]);t.objectStore('positions').delete([owner,book]);const r=t.objectStore('chapters').index('book').openCursor(IDBKeyRange.only([owner,book]));r.onsuccess=()=>{const c=r.result;if(c){c.delete();c.continue();}};await p;}
+async function reconcile(uid,ids){const m=identity();if(!m||m.uid!==uid)return;const allow=new Set(ids.map(String));for(const b of await list()){if(b.owner!==m.scope||!allowed(m.scope))continue;if(!allow.has(b.id))await remove(b.owner,b.id);else await write('books',{...b,expires:Date.now()+LEASE});}}
+async function position(owner,book){requireOwner(owner);const r=await get('positions',[owner,String(book)]);requireOwner(owner);return r;}
+async function setPosition(owner,book,id,scroll){await write('positions',{owner,book:String(book),id:String(id),scroll:Math.max(0,Number(scroll)||0),at:Date.now()});}
+async function persist(){try{return await navigator.storage?.persist?.();}catch(_){return false;}}
+window.OfflineLibrary=Object.freeze({PUBLIC,identity,sessionUid,invalidate,beginPrivate,save,list,chapters,read,remove,reconcile,position,setPosition,persist,MARK,AUTH});
+})();

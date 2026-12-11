@@ -1406,7 +1406,7 @@ function applyRS(preserve=false){
  c.style.paddingInline=RS.margin+'px';c.style.backgroundColor=onlineColors[RS.readerTheme]?.[0]||'';c.style.color=onlineColors[RS.readerTheme]?.[1]||'';
  c.querySelectorAll('p').forEach(p=>{p.style.fontSize=RS.fontSize+'px';p.style.lineHeight=RS.lineHeight;p.style.textAlign=RS.alignment;p.style.marginBottom=RS.paragraph+'em';});
  if(c.parentElement?.classList.contains('page-viewport'))c.parentElement.style.setProperty('--page-inset',RS.margin+'px');
- if(pg){pg.mode(RS.mode==='horizontal',{para:a?.p||0,fraction:a?.f||0});if(pg.isEnabled()&&!pg.validLayout()){pg.mode(false);RS.mode='vertical';}}
+ if(pg){const ready=document.getElementById('page-chapter')?.classList.contains('active')&&!!c.querySelector('p[data-p]');pg.mode(ready&&RS.mode==='horizontal',{para:a?.p||0,fraction:a?.f||0});if(pg.isEnabled()&&!pg.validLayout()){pg.mode(false);RS.mode='vertical';}}
  try{localStorage.setItem('rs',JSON.stringify(RS));}catch(_){}
  for(const [id,key] of Object.entries({'rs-mode':'mode','rs-weight':'weight','rs-brightness':'brightness','rs-margin':'margin','rs-align':'alignment','rs-family':'fontFamily','rs-line':'lineHeight','rs-size':'fontSize','rs-theme':'readerTheme','rs-paragraph':'paragraph'})){const e=document.getElementById(id);if(e)e.value=String(RS[key]);}
  const fv=document.getElementById('rs-fv');if(fv)fv.textContent=RS.fontSize+' px';
@@ -1623,7 +1623,6 @@ async function _openChapterInner(bookId,chapIdx){
     _cc.style.backgroundImage='url("data:image/svg+xml;utf8,'+encodeURIComponent(_svg)+'")';
   } else _cc.style.backgroundImage='';
   document.getElementById('chapter-content').innerHTML=imgHtml+chapterHtml;
-  applyRS();
   // ≈ время чтения (≈180 слов/мин)
   const words=(fullText.match(/\S+/g)||[]).length;
   const rt=document.getElementById('ch-readtime');
@@ -1646,6 +1645,7 @@ async function _openChapterInner(bookId,chapIdx){
   }
   try{history.pushState({page:'chapter',bookId,chapIdx},'',chapterUrl(bookId,ch.id));}catch(_){}
   showPageRaw('chapter');
+  applyRS();
   onlineNotesStart(String(ch.id));
   loadCommentsForChapter(key,bookId,ch.id);renderReactions(String(ch.id));
 }

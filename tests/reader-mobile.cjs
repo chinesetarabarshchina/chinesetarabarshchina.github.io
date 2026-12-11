@@ -40,6 +40,7 @@ async function onlineControls(browser,label,origin){
    assert.ok(!dimensions.overflow&&!dimensions.pageOverflow&&dimensions.labels&&dimensions.font==='16px',JSON.stringify(dimensions));
   }
  }
+ await page.locator('#rs-mode').selectOption('horizontal');await until(page,()=>document.querySelector('#page-chapter .page-viewport').classList.contains('is-paged'));await page.locator('#rs-mode').selectOption('vertical');await until(page,()=>!document.querySelector('#page-chapter .page-viewport').classList.contains('is-paged'));
  const before=await page.locator('#rs-fv').innerText();await page.getByRole('button',{name:'Увеличить шрифт'}).click();assert.notEqual(await page.locator('#rs-fv').innerText(),before);
  await page.locator('.reader-settings-bottom').getByRole('button',{name:'Готово'}).click();
  await page.locator('#online-notes-toggle').click();await page.locator('#online-notes-panel').getByRole('button',{name:'Войти',exact:true}).waitFor();await page.locator('#online-notes-panel').getByRole('button',{name:'Регистрация',exact:true}).waitFor();

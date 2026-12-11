@@ -650,7 +650,7 @@ async function markRead(bookId,chapIdx,chId){
   const uid=currentUser.uid,rp=getRP();
   if(chId==null)return;
   const prior=readAnchor(bookId,chId);
-  const entry=prior?{...prior,ch:String(chId)}:{ch:String(chId),p:0,f:0,t:Date.now()};
+  const entry=prior?{...prior,ch:String(chId),t:Date.now()}:{ch:String(chId),p:0,f:0,t:Date.now()};
   try{const positions=readerLocalMap('_readPos');positions[bookId]=entry;localStorage.setItem(readerStorageKey('_readPos'),JSON.stringify(positions));}catch(_){}
   rp['last_'+bookId]=String(chId);rp['pos_'+bookId]=entry;
   if(!rp[bookId]||rp[bookId]<chapIdx+1) rp[bookId]=chapIdx+1;
@@ -1593,12 +1593,12 @@ function flushReadPosition(send=false){
 }
 function saveReadPosThrottled(){flushReadPosition();}
 function restoreReadPos(bookId,chId){
- const anchor=readAnchor(bookId,chId);if(!anchor)return;
+ const anchor=readAnchor(bookId,chId);if(!anchor){_posRestoring=false;return;}
  const p=Number(anchor.p)||0,f=Math.max(0,Math.min(.99,Number(anchor.f)||0));
  if(!p&&!f){_posRestoring=false;return;}
  const el=document.querySelector('#chapter-content p[data-p="'+p+'"]');if(!el){_posRestoring=false;return;}
  _posRestoring=true;const r=el.getBoundingClientRect();
- window.scrollTo({top:Math.max(0,r.top+window.scrollY+r.height*f-window.innerHeight*.25),behavior:'instant'});
+ window.scrollTo({top:Math.max(0,r.top+window.scrollY+r.height*f-window.innerHeight*.25),behavior:'auto'});
  const current=_posChapter;
  requestAnimationFrame(()=>{if(_posChapter===current)_posRestoring=false;});
  showPosToast();
@@ -3822,7 +3822,7 @@ async function saveOfflineBook(bookId){
   const n=Number(book.free_chapters);
   const target=(preview?published.slice(0,Number.isSafeInteger(n)&&n>0?n:0):published).map((c,rank)=>({...c,rank}));
   if(!target.length)throw new Error(preview?'Для сохранения этой книги сначала приобретите доступ и войдите в аккаунт.':'Нет опубликованных глав для сохранения.');
-  if('serviceWorker' in navigator){const reg=await navigator.serviceWorker.getRegistration();if(!reg?.active||!('caches' in window)||!(await caches.match('/offline.html'))||!(await caches.match('/offline-store.js?v=3'))||!(await caches.match('/offline-reader.js?v=3'))||!(await caches.match('/offline-reader.css?v=3')))throw new Error('Офлайн-приложение ещё не готово. Перезагрузите страницу и повторите.');}
+  if('serviceWorker' in navigator){const reg=await navigator.serviceWorker.getRegistration();if(!reg?.active||!('caches' in window)||!(await caches.match('/offline.html'))||!(await caches.match('/offline-store.js?v=4'))||!(await caches.match('/offline-reader.js?v=4'))||!(await caches.match('/offline-reader.css?v=4')))throw new Error('Офлайн-приложение ещё не готово. Перезагрузите страницу и повторите.');}
   else throw new Error('Этот браузер не поддерживает офлайн-приложение.');
   await L.persist();guard();
   const existing=new Set((await L.chapters(owner,String(bookId))).map(c=>c.id));

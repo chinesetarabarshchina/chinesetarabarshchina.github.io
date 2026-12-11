@@ -6,7 +6,9 @@ const path=require('node:path');
 const {chromium}=require('playwright');
 const root=path.resolve(__dirname,'..');
 const mime={'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.json':'application/json','.webmanifest':'application/manifest+json','.png':'image/png'};
+let serverOffline=false;
 const server=http.createServer((req,res)=>{
+ if(serverOffline){res.writeHead(503,{'Cache-Control':'no-store'});res.end('Offline fixture');return;}
  const url=new URL(req.url,'http://127.0.0.1');
  const file=path.resolve(root,'.'+(url.pathname==='/'?'/index.html':url.pathname));
  if(!file.startsWith(root+path.sep)||!fs.existsSync(file)||!fs.statSync(file).isFile()){res.writeHead(404);res.end();return;}
@@ -48,9 +50,10 @@ const server=http.createServer((req,res)=>{
   });
   assert.deepEqual(result.ids,['one','two']);assert.equal(result.text,'PRIVATE SECOND');assert.equal(result.plaintext,false);assert.equal(result.cipher,true);assert.equal(result.extractable,false);assert.match(result.public,/FREE/);
   console.log('PASS: encrypted private text, public text, ordering, partial book, non-exportable key');
+  serverOffline=true;
   await context.setOffline(true);
   await page.goto(origin+'/?source=app');
-  await page.getByRole('heading',{name:'Офлайн-библиотека'}).waitFor();
+  await page.getByRole('heading',{name:'Офлайн-библиотека'}).waitFor({timeout:15000}).catch(async e=>{console.error('Offline launch URL:',page.url(),'body:',(await page.locator('body').innerText()).slice(0,500));throw e;});
   await page.locator('.book').filter({hasText:'Private fixture'}).getByRole('button',{name:'Продолжить чтение'}).click();
   await page.locator('#text').getByText('PRIVATE SECOND').waitFor();
   await page.getByRole('button',{name:'← Предыдущая'}).click();

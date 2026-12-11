@@ -6,6 +6,8 @@ on:
     paths:
       - 'offline*'
       - 'reader-pager.js'
+      - 'reader-pager.css'
+      - 'tests/reader-mobile.cjs'
       - 'reader-guide.html'
       - 'reader-guide.pdf'
       - 'site-app.js'
@@ -21,7 +23,7 @@ permissions:
 jobs:
   offline:
     runs-on: ubuntu-24.04
-    timeout-minutes: 7
+    timeout-minutes: 12
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
       - run: |
@@ -34,3 +36,11 @@ jobs:
           if ! command -v google-chrome >/dev/null; then npx playwright install chromium; fi
           node --check reader-pager.js
           node tests/offline-smoke.cjs
+          npx playwright install --with-deps webkit
+          node tests/reader-mobile.cjs
+          pdfinfo /tmp/reader-guide-build/reader-guide.pdf | grep -E '^Pages:[[:space:]]+4
+
+          pdftoppm -scale-to 560 -jpeg -jpegopt quality=75 /tmp/reader-guide-build/reader-guide.pdf /tmp/reader-guide-build/preview
+          base64 -w 120 /tmp/reader-guide-build/reader-guide.pdf | sed 's/^/GUIDEB64:/'
+          echo GUIDE_END
+          for f in /tmp/reader-guide-build/preview-*.jpg; do echo "PREVIEW_START:$(basename "$f")"; base64 -w 120 "$f" | sed 's/^/PREVIEWB64:/'; echo PREVIEW_END; done

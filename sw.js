@@ -1,6 +1,6 @@
 // Cache static assets only. Never cache requests containing tokens, payments or API responses.
-const CACHE='tarabar-v21-navigation';
-const SHELL=['/index.html','/site-boot.js?v=20261211-20','/site-app.js?v=20261211-20','/offline.html','/reader-guide.pdf','/reader-pager.js?v=2','/reader-pager.css?v=1','/offline-store.js?v=8','/offline-reader.js?v=8','/offline-reader.css?v=8','/vendor/supabase-2.49.4.js','/public-catalog.json','/manifest.webmanifest','/icon-192.png','/icon-512-app.png','/icon-maskable.png'];
+const CACHE='tarabar-v22-reader-layout';
+const SHELL=['/index.html','/site-boot.js?v=20261211-21','/site-app.js?v=20261211-21','/offline.html','/reader-guide.pdf','/reader-pager.js?v=3','/reader-pager.css?v=2','/offline-store.js?v=9','/offline-reader.js?v=9','/offline-reader.css?v=9','/vendor/supabase-2.49.4.js','/public-catalog.json','/manifest.webmanifest','/icon-192.png','/icon-512-app.png','/icon-maskable.png'];
 const STATIC=new Set([...SHELL,'/vendor/mammoth-1.6.0.js','/favicon.png']);
 self.addEventListener('install',e=>e.waitUntil(caches.open(CACHE).then(c=>c.addAll(SHELL.map(p=>new Request(p,{cache:'reload'})))).then(()=>self.skipWaiting())));
 self.addEventListener('activate',e=>e.waitUntil(caches.keys().then(keys=>Promise.all(keys.filter(k=>k.startsWith('tarabar-')&&k!==CACHE).map(k=>caches.delete(k)))).then(()=>self.clients.claim())));

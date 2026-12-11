@@ -1406,7 +1406,7 @@ function applyRS(preserve=false){
  c.style.paddingInline=RS.margin+'px';c.style.backgroundColor=onlineColors[RS.readerTheme]?.[0]||'';c.style.color=onlineColors[RS.readerTheme]?.[1]||'';
  c.querySelectorAll('p').forEach(p=>{p.style.fontSize=RS.fontSize+'px';p.style.lineHeight=RS.lineHeight;p.style.textAlign=RS.alignment;p.style.marginBottom=RS.paragraph+'em';});
  if(c.parentElement?.classList.contains('page-viewport'))c.parentElement.style.setProperty('--page-inset',RS.margin+'px');
- if(pg){pg.mode(RS.mode==='horizontal',{para:a?.p||0,fraction:a?.f||0});}
+ if(pg){pg.mode(RS.mode==='horizontal',{para:a?.p||0,fraction:a?.f||0});if(pg.isEnabled()&&!pg.validLayout()){pg.mode(false);RS.mode='vertical';}}
  try{localStorage.setItem('rs',JSON.stringify(RS));}catch(_){}
  for(const [id,key] of Object.entries({'rs-mode':'mode','rs-weight':'weight','rs-brightness':'brightness','rs-margin':'margin','rs-align':'alignment','rs-family':'fontFamily','rs-line':'lineHeight','rs-size':'fontSize','rs-theme':'readerTheme','rs-paragraph':'paragraph'})){const e=document.getElementById(id);if(e)e.value=String(RS[key]);}
  const fv=document.getElementById('rs-fv');if(fv)fv.textContent=RS.fontSize+'px';
@@ -3831,7 +3831,7 @@ async function saveOfflineBook(bookId){
   const n=Number(book.free_chapters);
   const target=(preview?published.slice(0,Number.isSafeInteger(n)&&n>0?n:0):published).map((c,rank)=>({...c,rank}));
   if(!target.length)throw new Error(preview?'Для сохранения этой книги сначала приобретите доступ и войдите в аккаунт.':'Нет опубликованных глав для сохранения.');
-  if('serviceWorker' in navigator){const reg=await navigator.serviceWorker.getRegistration();if(!reg?.active||!('caches' in window)||!(await caches.match('/offline.html'))||!(await caches.match('/offline-store.js?v=8'))||!(await caches.match('/offline-reader.js?v=8'))||!(await caches.match('/offline-reader.css?v=8')))throw new Error('Офлайн-приложение ещё не готово. Перезагрузите страницу и повторите.');}
+  if('serviceWorker' in navigator){const reg=await navigator.serviceWorker.getRegistration();if(!reg?.active||!('caches' in window)||!(await caches.match('/offline.html'))||!(await caches.match('/offline-store.js?v=9'))||!(await caches.match('/offline-reader.js?v=9'))||!(await caches.match('/offline-reader.css?v=9')))throw new Error('Офлайн-приложение ещё не готово. Перезагрузите страницу и повторите.');}
   else throw new Error('Этот браузер не поддерживает офлайн-приложение.');
   await L.persist();guard();
   const existing=new Set((await L.chapters(owner,String(bookId))).map(c=>c.id));

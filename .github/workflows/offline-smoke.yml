@@ -6,6 +6,8 @@ on:
     paths:
       - 'offline*'
       - 'reader-pager.js'
+      - 'reader-pager.css'
+      - 'tests/reader-mobile.cjs'
       - 'reader-guide.html'
       - 'reader-guide.pdf'
       - 'site-app.js'
@@ -21,7 +23,7 @@ permissions:
 jobs:
   offline:
     runs-on: ubuntu-24.04
-    timeout-minutes: 7
+    timeout-minutes: 12
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
       - run: |
@@ -34,3 +36,5 @@ jobs:
           if ! command -v google-chrome >/dev/null; then npx playwright install chromium; fi
           node --check reader-pager.js
           node tests/offline-smoke.cjs
+          npx playwright install --with-deps webkit
+          node tests/reader-mobile.cjs

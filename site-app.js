@@ -927,13 +927,17 @@ document.addEventListener('click', e => {
 
 // ═══ БУРГЕР ═══════════════════════════════════
 function toggleBurger(){
-  document.getElementById('burger-btn').classList.toggle('open');
-  document.getElementById('nav-main-links').classList.toggle('open');
+  cancelSectionJump();
+  const b=document.getElementById('burger-btn'),l=document.getElementById('nav-main-links'),open=!l.classList.contains('open');
+  b.classList.toggle('open',open);l.classList.toggle('open',open);b.setAttribute('aria-expanded',String(open));
+  document.querySelectorAll('.theme-dropdown').forEach(el=>el.classList.remove('open'));
 }
 function closeBurger(){
   const b=document.getElementById('burger-btn'),l=document.getElementById('nav-main-links');
-  if(b)b.classList.remove('open'); if(l)l.classList.remove('open');
+  if(b){b.classList.remove('open');b.setAttribute('aria-expanded','false');}if(l)l.classList.remove('open');
 }
+document.addEventListener('pointerdown',e=>{if(!e.target.closest?.('nav'))closeBurger();});
+document.addEventListener('keydown',e=>{if(e.key==='Escape')closeBurger();});
 
 // ═══ BOOK MODAL ═══════════════════════════════
 function shopBookLinks(b){if(!b?.access_enabled||!(Number(b.price)>0))return '';const id=Number(b.id);if(!Number.isSafeInteger(id)||id<=0)return '';return '<div class="shop-book-links">'+(!isBookUnlocked(id)?'<a class="btn-plain" href="shop.html?book='+id+'">Комплект −10%</a>':'')+'<a class="btn-plain" href="pay.html?book='+id+'&amp;mode=gift">Подарить</a></div>';}
@@ -1746,27 +1750,32 @@ function updateReadProgress(){
   bar.style.display='block'; bar.style.width=pct+'%';
 }
 let _sectionJump=null;
-function cancelSectionJump(){if(_sectionJump){_sectionJump.observer?.disconnect();clearTimeout(_sectionJump.timer);_sectionJump=null;}}
-function markNavSection(sec){
-  document.querySelectorAll('#nav-main-links a').forEach(a=>a.classList.remove('active'));
-  document.getElementById('nav-'+sec)?.classList.add('active');
+function cancelSectionJump(){
+  if(_sectionJump){cancelAnimationFrame(_sectionJump.frame);_sectionJump=null;}
 }
-function jumpToSection(target,trackLayout=false){
+function markNavSection(sec){
+  document.querySelectorAll('#nav-main-links a').forEach(a=>{const active=a.id==='nav-'+sec;a.classList.toggle('active',active);if(active)a.setAttribute('aria-current','location');else a.removeAttribute('aria-current');});
+}
+function jumpToSection(target,animate=false){
   if(!target)return;
+  cancelSectionJump();
   target.querySelectorAll('.fade-in').forEach(el=>el.classList.add('visible'));
-  const align=()=>{if(!target.isConnected||!target.closest('.page')?.classList.contains('active'))return;const y=target.getBoundingClientRect().top+window.scrollY;window.scrollTo({top:Math.max(0,y),behavior:'auto'});};
-  align();
-  if(!trackLayout)return;
-  // Re-align only while layout settles; never fight manual reader scrolling.
-  const ticket={observer:null,timer:null};_sectionJump=ticket;
-  if(typeof ResizeObserver==='function'){
-    ticket.observer=new ResizeObserver(()=>{if(_sectionJump===ticket)align();});
-    for(const node of document.querySelectorAll('#page-main > section,#page-main > div,body > header,body > nav'))ticket.observer.observe(node);
+  const position=()=>Math.max(0,Math.min(target.getBoundingClientRect().top+window.scrollY,document.documentElement.scrollHeight-window.innerHeight));
+  const destination=position(),from=window.scrollY;
+  if(!animate||window.matchMedia('(prefers-reduced-motion: reduce)').matches||Math.abs(destination-from)<3){window.scrollTo({top:destination,behavior:'auto'});return;}
+  const duration=Math.min(520,Math.max(260,Math.abs(destination-from)*.10));
+  const ticket={frame:0,start:performance.now()};_sectionJump=ticket;
+  function tick(now){
+    if(_sectionJump!==ticket)return;
+    if(!target.isConnected||!target.closest('.page')?.classList.contains('active')){cancelSectionJump();return;}
+    const t=Math.max(0,Math.min(1,(now-ticket.start)/duration)),ease=t*t*(3-2*t);
+    window.scrollTo({top:from+(position()-from)*ease,behavior:'auto'});
+    if(t<1)ticket.frame=requestAnimationFrame(tick);else _sectionJump=null;
   }
-  ticket.timer=setTimeout(()=>{if(_sectionJump===ticket)cancelSectionJump();},3500);
+  ticket.frame=requestAnimationFrame(tick);
 }
 for(const type of ['touchstart','wheel','pointerdown','keydown'])window.addEventListener(type,cancelSectionJump,{passive:true,capture:true});
-function showPageRaw(name){
+function showPageRaw(name,options={}){
   cancelSectionJump();
   if(name!=='chapter'){onlineNotesReset();flushReadPosition(true);onlinePager?.mode(false);++_chapterRequest;++_commentsLoadId;++_reactionLoadId;_reactChapterId=null;_posChapter=null;clearTimeout(_posTimer);}
   if(name!=='forum-thread'){++_forumLoadId;unsubForumPosts();_currentThreadId=null;_forumAttachFiles.reply=[];}
@@ -1782,7 +1791,7 @@ function showPageRaw(name){
   }
   document.querySelectorAll('.page').forEach(p=>p.classList.remove('active'));
   document.getElementById('page-'+name).classList.add('active');
-  closeBurger();window.scrollTo({top:0,behavior:'auto'});
+  closeBurger();if(!options.keepScroll)window.scrollTo({top:0,behavior:'auto'});
 }
 function showPage(name){
   _navStack.length=0;
@@ -1812,11 +1821,15 @@ function showSection(sec){
   const target=document.getElementById('sec-'+sec);if(!target)return;
   _navStack.length=0;
   const page=sec==='saved'?'saved':'main';
+  const samePage=document.getElementById('page-'+page).classList.contains('active');
   if(page==='saved')renderSaved();
-  showPageRaw(page);
+  if(!samePage)showPageRaw(page,{keepScroll:true});else{cancelSectionJump();closeBurger();}
   try{history.replaceState({page,section:sec},'',baseUrl());}catch(_){}
   markNavSection(sec);
-  jumpToSection(target,true);
+  jumpToSection(target,samePage);
+  if(!samePage&&!window.matchMedia('(prefers-reduced-motion: reduce)').matches&&typeof target.animate==='function'){
+    target.animate([{opacity:.78},{opacity:1}],{duration:180,easing:'ease-out'});
+  }
   if(sec==='forum')renderForumThreads();
 }
 
@@ -1837,7 +1850,7 @@ function renderNav(){
     '<button class="theme-toggle" onclick="toggleTheme(\'theme-dropdown-mob\')">'+cur.icon+'<span class="th-lbl"> Тема</span></button>'+
     '<div class="theme-dropdown" id="theme-dropdown-mob">'+ddOptions+'</div>'+
   '</div>';
-  const bell='<button class="btn-auth" onclick="openNotifModal()" style="position:relative;font-size:1.1rem;padding:7px 12px;" title="Уведомления">🔔<span data-notif-badge style="display:none;position:absolute;top:2px;right:2px;background:var(--red);color:#fff;font-size:0.6rem;border-radius:50%;width:14px;height:14px;line-height:14px;text-align:center"></span></button>';
+  const bell='<button type="button" class="btn-auth nav-icon-btn" onclick="closeBurger();openNotifModal()" title="Уведомления" aria-label="Уведомления"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4"/></svg><span data-notif-badge class="nav-notif-count" style="display:none"></span></button>';
   let h='',hm='';
   if(!currentUser){
     h=tb+bell+'<button class="btn-auth" onclick="openAuthModal(\'login\')">Войти</button>'+
@@ -1848,10 +1861,10 @@ function renderNav(){
     const av=safeImg(currentUser.avatar)?'<img src="'+safeImg(currentUser.avatar)+'">':esc((currentUser.nickname||currentUser.email||'?')[0].toUpperCase());
     const adm=currentUser.role==='admin'?'<button class="btn-auth gold-btn" onclick="showPage(\'admin\');initAdminPage()">Админ</button>':'';
 
-    const stats='<button class="btn-auth" onclick="openStatsModal()" style="font-size:1.1rem;padding:7px 12px;" title="Статистика">📊</button>';
-    const chip='<div class="user-chip" onclick="showPage(\'profile\');renderProfile();closeBurger()">'+
-      '<div class="user-avatar">'+av+'</div>'+
-      '<span class="user-chip-name">'+esc(currentUser.nickname||currentUser.email)+'</span></div>';
+    const stats='<button type="button" class="btn-auth nav-icon-btn" onclick="closeBurger();openStatsModal()" title="Статистика" aria-label="Статистика"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 19V5M4 19h16M8 15v-4M13 15V7M18 15v-7"/></svg></button>';
+    const chip='<button type="button" class="user-chip" title="Мой профиль" aria-label="Мой профиль" onclick="showPage(\'profile\');renderProfile();closeBurger()">'+
+      '<span class="user-avatar">'+av+'</span>'+
+      '<span class="user-chip-name">'+esc(currentUser.nickname||currentUser.email)+'</span></button>';
     h=tb+adm+bell+stats+chip; hm=tbm+adm+bell+stats+chip;
   }
   area.innerHTML=h; if(mob)mob.innerHTML=hm;
@@ -3082,7 +3095,7 @@ window.addEventListener('popstate',e=>{
   const _origShowPage=showPage, _origGoBack=goBack, _origShowPageRaw=showPageRaw;
   window.showPage=function(n){ _origShowPage(n); updateTgBack(); };
   window.goBack=function(){ _origGoBack(); updateTgBack(); };
-  window.showPageRaw=function(n){ _origShowPageRaw(n); updateTgBack(); };
+  window.showPageRaw=function(n,options){ _origShowPageRaw(n,options); updateTgBack(); };
 })();
 
 onSiteDomReady(()=>{

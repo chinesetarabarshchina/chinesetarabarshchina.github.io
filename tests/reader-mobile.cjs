@@ -86,7 +86,24 @@ async function onlineControls(browser,label,origin){
  await until(page,()=>{const e=document.getElementById('sec-works');return e.getBoundingClientRect().top>=-2&&e.getBoundingClientRect().top<80;});
  await page.evaluate(()=>{showSection('forum');showSection('saved');});
  await page.locator('#page-saved.active').waitFor();assert.equal(await page.locator('#sec-forum').isVisible(),false);
- console.log('PASS: '+label+' profile to saved, isolated forum, book back, responsive layout and rapid section navigation');
+ // Navigation icon and menu geometry, for both reader and administrator.
+ for(const width of [320,375,390,720,812,1440]){
+   await page.setViewportSize({width,height:812});
+   for(const role of ['user','admin',null]){
+    await page.evaluate(role=>{currentUser=role?{uid:'11111111-1111-4111-8111-111111111111',role,email:'fixture@example.invalid',nickname:'Очень длинное имя читателя для проверки'}:null;renderNav();showSection('home');},role);
+    const geometry=await page.evaluate(()=>{const mobile=innerWidth<=720,area=document.getElementById(mobile?'nav-auth-mobile':'nav-auth-area'),els=[...area.querySelectorAll('button:not(.theme-option)')].filter(e=>e.getBoundingClientRect().width>0);return {overflow:els.some(e=>{const r=e.getBoundingClientRect();return r.left<-.5||r.right>innerWidth+.5||r.height<43;}),overlap:els.some((e,i)=>els.slice(i+1).some(f=>{const a=e.getBoundingClientRect(),b=f.getBoundingClientRect();return Math.min(a.right,b.right)-Math.max(a.left,b.left)>1&&Math.min(a.bottom,b.bottom)-Math.max(a.top,b.top)>1;}))};});
+    assert.ok(!geometry.overflow&&!geometry.overlap,JSON.stringify({width,role,geometry}));
+   }
+ }
+ await page.setViewportSize({width:375,height:812});
+ await page.evaluate(()=>{showPageRaw('main');window.scrollTo(0,0);});
+ const beforeMenu=await page.locator('#sec-home').evaluate(e=>e.getBoundingClientRect().top+scrollY);
+ await page.locator('#burger-btn').click();await page.locator('#nav-main-links.open').waitFor();
+ const afterMenu=await page.locator('#sec-home').evaluate(e=>e.getBoundingClientRect().top+scrollY);assert.ok(Math.abs(beforeMenu-afterMenu)<2,'menu must not shift content');
+ await page.locator('#nav-forum').click();await until(page,()=>!_sectionJump&&Math.abs(document.getElementById('sec-forum').getBoundingClientRect().top)<80);
+ await page.evaluate(()=>{showSection('home');showSection('blog');showSection('works');});await until(page,()=>!_sectionJump&&Math.abs(document.getElementById('sec-works').getBoundingClientRect().top)<80);
+ await page.emulateMedia({reducedMotion:'reduce'});await page.evaluate(()=>showSection('about'));assert.equal(await page.evaluate(()=>!!_sectionJump),false);
+ console.log('PASS: '+label+' profile to saved, isolated forum, book back, smooth section navigation, menu stability, icon bounds and reduced motion');
  await ctx.close();console.log('PASS: '+label+' online settings at 320/375/390px, dark/light controls, guest login prompt and account note create/edit/delete');
 }
 

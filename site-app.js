@@ -1875,7 +1875,8 @@ function renderNav(){
 function renderWorksGrid(){
   renderAnalyticsChoice();
   const allBooks=getData('books',[]);
-  const books=filterCatalog(allBooks);
+  // New catalog entries first, without changing the order in shared data or admin lists.
+  const books=filterCatalog(allBooks).slice().sort((a,b)=>Number(b.id)-Number(a.id));
   const isAdmin=currentUser&&currentUser.role==='admin';
   const grid=document.getElementById('works-grid'); if(!grid)return;
   if(!books.length&&allBooks.length){grid.innerHTML='<p style="color:var(--muted)">По выбранным фильтрам ничего не найдено.</p>';return;}

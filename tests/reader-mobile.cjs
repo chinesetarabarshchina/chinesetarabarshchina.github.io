@@ -104,6 +104,13 @@ async function onlineControls(browser,label,origin){
  await page.evaluate(()=>{showSection('home');showSection('blog');showSection('works');});await until(page,()=>!_sectionJump&&Math.abs(document.getElementById('sec-works').getBoundingClientRect().top)<80);
  await page.emulateMedia({reducedMotion:'reduce'});await page.evaluate(()=>showSection('about'));assert.equal(await page.evaluate(()=>!!_sectionJump),false);
  console.log('PASS: '+label+' profile to saved, isolated forum, book back, smooth section navigation, menu stability, icon bounds and reduced motion');
+ await page.evaluate(()=>{_cache.books=[{id:2,title:'Старая новелла',author:'Автор',genre:'Проза',access_enabled:false},{id:12,title:'Новая новелла',author:'Автор',genre:'Проза',access_enabled:true},{id:9,title:'Средняя новелла',author:'Автор',genre:'Проза',access_enabled:false}];showSection('works');resetCatalogFilters();});
+ assert.deepEqual(await page.locator('#works-grid .work-title').allTextContents(),['Новая новелла','Средняя новелла','Старая новелла']);
+ await page.locator('#catalog-access').selectOption('free');
+ assert.deepEqual(await page.locator('#works-grid .work-title').allTextContents(),['Средняя новелла','Старая новелла']);
+ await page.evaluate(()=>resetCatalogFilters());
+ assert.deepEqual(await page.evaluate(()=>_cache.books.map(b=>b.id)),[2,12,9]);
+ console.log('PASS: '+label+' catalog newest first, access filter and unchanged source order');
  await ctx.close();console.log('PASS: '+label+' online settings at 320/375/390px, dark/light controls, guest login prompt and account note create/edit/delete');
 }
 

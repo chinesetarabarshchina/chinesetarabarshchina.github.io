@@ -85,10 +85,8 @@
     --parchment: #f5ead6;
     --parchment-dark: #e8d5b0;
     --red: #8b1a1a;
-    --gold: #855024;
-    --gold-fill: #d2a16a;
-    --gold-hover: #c38d53;
-    --gold-light: #e1b987;
+    --gold: #c49a2a;
+    --gold-light: #e8c96a;
     --muted: #6b5a40;
     --divider: rgba(139,26,26,0.25);
     --success: #2a6b3a;
@@ -106,8 +104,6 @@
     --parchment-dark: #241c14;
     --red: #c9564a;
     --gold: #d4a832;
-    --gold-fill: var(--gold);
-    --gold-hover: #a8822a;
     --gold-light: #e8c96a;
     --muted: #9b8a70;
     --divider: rgba(201,86,74,0.25);
@@ -126,10 +122,8 @@
     --parchment: #f0e6d0;
     --parchment-dark: #dfd0b0;
     --red: #7a3b1e;
-    --gold: #804a26;
-    --gold-fill: #c99a65;
-    --gold-hover: #bb8952;
-    --gold-light: #d7ad7c;
+    --gold: #b8860b;
+    --gold-light: #d4a532;
     --muted: #7a5c3a;
     --divider: rgba(122,59,30,0.25);
     --success: #3a6b2a;
@@ -147,10 +141,8 @@
     --parchment: #f2f2f2;
     --parchment-dark: #e0e0e0;
     --red: #8b1a1a;
-    --gold: #87532f;
-    --gold-fill: #d4ae88;
-    --gold-hover: #c99a6e;
-    --gold-light: #dfc3a6;
+    --gold: #b89a2a;
+    --gold-light: #d4b84a;
     --muted: #666666;
     --divider: rgba(100,100,100,0.25);
     --success: #2a6b3a;
@@ -169,8 +161,6 @@
     --parchment-dark: #172030;
     --red: #5b8dd9;
     --gold: #7ab8d4;
-    --gold-fill: var(--gold);
-    --gold-hover: #a8822a;
     --gold-light: #9acce4;
     --muted: #7090a8;
     --divider: rgba(91,141,217,0.25);
@@ -316,8 +306,8 @@
   .btn-auth:hover { color: var(--red); border-color: var(--red); background: rgba(139,26,26,0.04); }
   .btn-auth.primary { background: var(--red); color: var(--parchment); border-color: var(--red); }
   .btn-auth.primary:hover { background: #6b1010; }
-  .btn-auth.gold-btn { background: var(--gold-fill); border-color: var(--gold); color: var(--ink); }
-  .btn-auth.gold-btn:hover { background: var(--gold-hover); }
+  .btn-auth.gold-btn { background: var(--gold); border-color: var(--gold); color: var(--ink); }
+  .btn-auth.gold-btn:hover { background: #a8822a; }
 
   .user-chip {
     display: flex;
@@ -466,15 +456,7 @@
   }
 
   .work-genre { font-size: 0.7rem; letter-spacing: 0.12em; text-transform: uppercase; color: var(--gold); margin-bottom: 6px; }
-  body:not(.dark):not(.night) .work-genre {font-weight:600;letter-spacing:.085em;font-size:.78rem;line-height:1.55}
-  body:not(.dark):not(.night) .work-card .work-badge {font-weight:600}
-  body:not(.dark):not(.night) .prog-label {font-size:.77rem;letter-spacing:.045em}
-  body:not(.dark):not(.night) .work-card::before {opacity:.32}
-  body:not(.dark):not(.night) .work-card:hover::before {opacity:.55}
-  body:not(.dark):not(.night) .btn-auth.gold-btn,
-  body:not(.dark):not(.night) .btn-plain.gold {background:linear-gradient(135deg,var(--gold-light),var(--gold-fill));}
-  body:not(.dark):not(.night) .btn-auth.gold-btn:hover,
-  body:not(.dark):not(.night) .btn-plain.gold:hover {background:var(--gold-hover);}
+  body:not(.dark):not(.night) .work-genre { color: #96632f; }
   .work-title { font-family: 'Playfair Display', serif; font-size: 1.1rem; color: var(--red); margin-bottom: 6px; line-height: 1.3; }
   .work-author { font-size: 0.9rem; color: var(--muted); font-style: italic; margin-bottom: 6px; }
 .translator-credit{font-size:.92rem;color:var(--ink);margin:10px 0;overflow-wrap:anywhere;line-height:1.35}
@@ -599,8 +581,8 @@
   .btn-plain:hover { background: var(--red); color: var(--parchment); }
   .btn-plain.filled { background: var(--red); color: var(--parchment); }
   .btn-plain.filled:hover { background: #6b1010; }
-  .btn-plain.gold { background: var(--gold-fill); border-color: var(--gold); color: var(--ink); }
-  .btn-plain.gold:hover { background: var(--gold-hover); }
+  .btn-plain.gold { background: var(--gold); border-color: var(--gold); color: var(--ink); }
+  .btn-plain.gold:hover { background: #a8822a; }
 
   /* ══ SKELETON ══ */
   .work-card.skel{cursor:default;pointer-events:none;min-height:150px;}
@@ -1277,7 +1259,7 @@
   .badge-new {
     display: inline-block; font-size: 0.58rem;
     letter-spacing: 0.15em; text-transform: uppercase;
-    padding: 2px 6px; background: var(--gold-fill); color: var(--ink);
+    padding: 2px 6px; background: var(--gold); color: var(--ink);
     margin-left: 7px; vertical-align: middle;
     font-family: 'EB Garamond', serif;
     animation: badgePop 0.3s ease;
@@ -2218,7 +2200,7 @@ nav{flex-wrap:wrap}
 
 <!-- Supabase SDK -->
 <link rel="stylesheet" href="reader-pager.css?v=2"><link rel="stylesheet" href="reader-controls.css?v=2"><link rel="stylesheet" href="shop-site.css?v=1"><script src="reader-pager.js?v=3" defer></script><script src="offline-store.js?v=10" defer></script>
-<script src="site-boot.js?v=20261212-07" defer></script>
+<script src="site-boot.js?v=20261212-08" defer></script>
 
 <!-- ══════════════ TYPO MODAL ══════════════ -->
 <div class="modal-overlay" id="typo-modal" onclick="if(event.target===this)closeTypoModal()">

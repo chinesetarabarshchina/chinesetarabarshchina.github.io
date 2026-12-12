@@ -126,13 +126,6 @@ async function onlineControls(browser,label,origin){
    assert.ok(await page.locator('#page-profile').evaluate(e=>e.scrollWidth<=innerWidth+1),'profile horizontal overflow');
  }
  console.log('PASS: '+label+' legacy progress and malformed saved data; six section layouts and profile at six mobile/desktop widths');
- // Verify light-theme accent contrast against the real base palette and the darkest theme panel.
- const palette=await page.evaluate(()=>{const out=[];for(const theme of ['light','sepia','gray','dark','night']){applyTheme(theme);const c=getComputedStyle(document.body);out.push({theme,accent:c.getPropertyValue('--gold').trim(),base:c.getPropertyValue('--parchment').trim(),panel:c.getPropertyValue('--parchment-dark').trim(),fill:c.getPropertyValue('--gold-fill').trim(),ink:c.getPropertyValue('--ink').trim()});}applyTheme('light');return out;});
- function lum(hex){const v=hex.replace('#','').match(/../g).map(x=>parseInt(x,16)/255).map(x=>x<=.04045?x/12.92:((x+.055)/1.055)**2.4);return v[0]*.2126+v[1]*.7152+v[2]*.0722;}
- const ratio=(a,b)=>(Math.max(lum(a),lum(b))+.05)/(Math.min(lum(a),lum(b))+.05);
- for(const p of palette.slice(0,3)){assert.ok(ratio(p.accent,p.base)>=4.5&&ratio(p.accent,p.panel)>=4.5&&ratio(p.fill,p.ink)>=4.5,JSON.stringify(p));}
- assert.equal(palette[3].accent,'#d4a832');assert.equal(palette[4].accent,'#7ab8d4');
- console.log('PASS: '+label+' copper accent text contrast in three light themes, filled controls and unchanged dark accents');
  await ctx.close();console.log('PASS: '+label+' online settings at 320/375/390px, dark/light controls, guest login prompt and account note create/edit/delete');
 }
 

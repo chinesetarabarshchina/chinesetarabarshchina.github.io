@@ -68,6 +68,25 @@ async function onlineControls(browser,label,origin){
  assert.equal(await page.locator('#online-notes-panel script').count(),0);
  await page.locator('#online-notes-panel').getByRole('button',{name:'Изменить'}).click();await page.getByRole('textbox',{name:'Текст заметки'}).fill('Изменено');await page.locator('#online-note-editor').getByRole('button',{name:'Сохранить',exact:true}).click();await page.locator('#online-notes-panel').getByText('Изменено',{exact:true}).waitFor();
  page.once('dialog',d=>d.accept());await page.locator('#online-notes-panel').getByRole('button',{name:'Удалить'}).click();await until(page,()=>window.__testNotes().length===0&&!document.querySelector('#chapter-content mark[data-note-color]'));
+ // Navigation regression: from an account, saved works must not share the forum scroll surface.
+ await page.evaluate(({fixture})=>{_cache['saved_'+currentUser.uid]=[{id:fixture.id,title:fixture.title,author:fixture.author}];renderSaved();showPage('profile');renderProfile();},{fixture});
+ for(const width of [320,375,390,812]){
+  await page.setViewportSize({width,height:812});
+  await page.evaluate(()=>{showPage('profile');renderProfile();});
+  await page.locator('#profile-saved-btn').click();
+  await until(page,()=>{const h=document.querySelector('#page-saved h2').getBoundingClientRect();return document.getElementById('page-saved').classList.contains('active')&&h.top>=-1&&h.bottom<=innerHeight+1;});
+  assert.equal(await page.locator('#page-main').isVisible(),false);assert.equal(await page.locator('#sec-forum').isVisible(),false);
+  await page.evaluate(()=>{renderWorksGrid();renderBlogPosts();renderSaved();});
+  assert.ok(await page.locator('#saved-content').getByText(fixture.title,{exact:true}).isVisible());
+ }
+ await page.locator('#saved-content').getByRole('button',{name:'Читать →'}).click();await page.locator('#page-book.active').waitFor();
+ await page.locator('#book-detail-header').getByRole('button',{name:'← Назад',exact:true}).click();
+ await page.locator('#page-saved.active').waitFor();
+ await page.evaluate(()=>{showSection('forum');showSection('works');});
+ await until(page,()=>{const e=document.getElementById('sec-works');return e.getBoundingClientRect().top>=-2&&e.getBoundingClientRect().top<80;});
+ await page.evaluate(()=>{showSection('forum');showSection('saved');});
+ await page.locator('#page-saved.active').waitFor();assert.equal(await page.locator('#sec-forum').isVisible(),false);
+ console.log('PASS: '+label+' profile to saved, isolated forum, book back, responsive layout and rapid section navigation');
  await ctx.close();console.log('PASS: '+label+' online settings at 320/375/390px, dark/light controls, guest login prompt and account note create/edit/delete');
 }
 

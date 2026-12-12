@@ -589,7 +589,7 @@
   .skel-line{height:12px;margin:10px 0;border-radius:2px;background:linear-gradient(90deg,var(--divider) 0%,rgba(196,154,42,0.18) 50%,var(--divider) 100%);background-size:200% 100%;animation:skel 1.3s ease-in-out infinite;opacity:0.7;}
   @keyframes skel{0%{background-position:200% 0}100%{background-position:-200% 0}}
   /* ══ POLISH ══ */
-  html { scroll-behavior:smooth; -webkit-text-size-adjust:100%; overflow-x:hidden; }
+  html { scroll-behavior:auto; -webkit-text-size-adjust:100%; overflow-x:hidden; }
   html, body { max-width:100%; }
   body { -webkit-font-smoothing:antialiased; text-rendering:optimizeLegibility; }
   ::selection { background:rgba(196,154,42,0.35); }
@@ -1001,6 +1001,10 @@
 
   /* ══ SAVED ══ */
   .saved-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px,1fr)); gap: 18px; }
+  #page-saved{min-height:100vh;min-height:100dvh}
+  .saved-page-actions,.profile-library-actions{display:flex;flex-wrap:wrap;gap:10px;margin-top:16px}
+  .saved-page-actions .btn-plain,.profile-library-actions .btn-plain{min-height:44px;display:inline-flex;align-items:center;justify-content:center;text-decoration:none;box-sizing:border-box}
+  @media(max-width:480px){.saved-page-actions .btn-plain,.profile-library-actions .btn-plain{flex:1 1 140px;text-align:center;white-space:normal;}}
 
   .saved-card { border: 1px solid var(--divider); padding: 18px; position: relative; background: var(--saved-card-bg); }
   .saved-remove { position: absolute; top: 9px; right: 9px; background: none; border: none; color: var(--muted); cursor: pointer; font-size: 0.88rem; transition: color 0.2s; }
@@ -1599,15 +1603,6 @@
     </div>
   </section>
 
-  <!-- SAVED -->
-  <section class="section" id="sec-saved">
-    <div class="fade-in">
-      <div class="section-tag">Личная библиотека</div>
-      <h2>Сохранённое</h2>
-      <div id="saved-content"></div>
-    </div>
-  </section>
-
   <!-- FORUM -->
   <section class="section" id="sec-forum">
     <div class="fade-in">
@@ -1683,6 +1678,15 @@
 <!-- ══════════════════════════════════════
      PAGE: FORUM THREAD
 ══════════════════════════════════════ -->
+<div class="page" id="page-saved">
+  <section class="section" id="sec-saved">
+    <div class="section-tag">Личная библиотека</div>
+    <h2>Сохранённое</h2>
+    <div id="saved-content"></div>
+    <div class="saved-page-actions"><button type="button" class="btn-plain" onclick="showSection('works')">К каталогу</button><a class="btn-plain" href="offline.html">Офлайн-библиотека</a></div>
+  </section>
+</div>
+
 <div class="page" id="page-forum-thread">
   <div class="section" style="max-width:760px">
     <div id="forum-thread-header"></div>
@@ -1738,7 +1742,7 @@
           <button class="btn-plain" onclick="logout()">Выйти</button>
         </div>
         <button class="btn-plain" type="button" style="margin-top:16px" onclick="openPrivateChat()">Личные сообщения <span class="dm-count" data-dm-count hidden></span></button>
-        <div style="margin-top:16px"><a class="btn-plain" href="shop.html">Мои подарки и промокоды</a></div><div id="translator-workspace" hidden style="margin-top:24px;padding:16px;border:1px solid var(--divider)"></div>
+        <div class="profile-library-actions"><button type="button" class="btn-plain" id="profile-saved-btn" onclick="showSection('saved')">Сохранённое</button><a class="btn-plain" href="offline.html">Офлайн-библиотека</a><a class="btn-plain" href="shop.html">Мои подарки и промокоды</a></div><div id="translator-workspace" hidden style="margin-top:24px;padding:16px;border:1px solid var(--divider)"></div>
         <div id="admin-mfa-panel" style="display:none;margin-top:24px;padding:16px;border:1px solid var(--divider)">
           <div class="section-tag">Безопасность администратора</div>
           <p id="admin-mfa-status" style="color:var(--muted)">Проверка двухфакторной защиты…</p>
@@ -2164,7 +2168,7 @@
 
 <!-- Supabase SDK -->
 <link rel="stylesheet" href="reader-pager.css?v=2"><link rel="stylesheet" href="reader-controls.css?v=2"><link rel="stylesheet" href="shop-site.css?v=1"><script src="reader-pager.js?v=3" defer></script><script src="offline-store.js?v=10" defer></script>
-<script src="site-boot.js?v=20261212-02" defer></script>
+<script src="site-boot.js?v=20261212-03" defer></script>
 
 <!-- ══════════════ TYPO MODAL ══════════════ -->
 <div class="modal-overlay" id="typo-modal" onclick="if(event.target===this)closeTypoModal()">

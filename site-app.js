@@ -1161,7 +1161,7 @@ function _openBookDetailInner(bookId){
   _chList={bookId:bookId,q:'',page:-1};
   renderBookHeader(b);
   renderChaptersList(bookId);
-  _navStack.push({type:'main'});
+  _navStack.push({type:document.getElementById('page-saved')?.classList.contains('active')?'saved':'main'});
   try{history.pushState({page:'book',bookId},'',bookUrl(bookId));}catch(_){}
   showPageRaw('book');
 }
@@ -1745,7 +1745,29 @@ function updateReadProgress(){
   const pct=onlinePager?.isEnabled()?onlinePager.progress():end<=start?100:Math.min(100,Math.max(0,(window.scrollY-start)/(end-start)*100));
   bar.style.display='block'; bar.style.width=pct+'%';
 }
+let _sectionJump=null;
+function cancelSectionJump(){if(_sectionJump){_sectionJump.observer?.disconnect();clearTimeout(_sectionJump.timer);_sectionJump=null;}}
+function markNavSection(sec){
+  document.querySelectorAll('#nav-main-links a').forEach(a=>a.classList.remove('active'));
+  document.getElementById('nav-'+sec)?.classList.add('active');
+}
+function jumpToSection(target,trackLayout=false){
+  if(!target)return;
+  target.querySelectorAll('.fade-in').forEach(el=>el.classList.add('visible'));
+  const align=()=>{if(!target.isConnected||!target.closest('.page')?.classList.contains('active'))return;const y=target.getBoundingClientRect().top+window.scrollY;window.scrollTo({top:Math.max(0,y),behavior:'auto'});};
+  align();
+  if(!trackLayout)return;
+  // Re-align only while layout settles; never fight manual reader scrolling.
+  const ticket={observer:null,timer:null};_sectionJump=ticket;
+  if(typeof ResizeObserver==='function'){
+    ticket.observer=new ResizeObserver(()=>{if(_sectionJump===ticket)align();});
+    for(const node of document.querySelectorAll('#page-main > section,#page-main > div,body > header,body > nav'))ticket.observer.observe(node);
+  }
+  ticket.timer=setTimeout(()=>{if(_sectionJump===ticket)cancelSectionJump();},3500);
+}
+for(const type of ['touchstart','wheel','pointerdown','keydown'])window.addEventListener(type,cancelSectionJump,{passive:true,capture:true});
 function showPageRaw(name){
+  cancelSectionJump();
   if(name!=='chapter'){onlineNotesReset();flushReadPosition(true);onlinePager?.mode(false);++_chapterRequest;++_commentsLoadId;++_reactionLoadId;_reactChapterId=null;_posChapter=null;clearTimeout(_posTimer);}
   if(name!=='forum-thread'){++_forumLoadId;unsubForumPosts();_currentThreadId=null;_forumAttachFiles.reply=[];}
   if(name!=='profile'){resetAdminMfaSetup();const w=document.getElementById('translator-workspace');if(w){w.hidden=true;w.replaceChildren();}}
@@ -1760,7 +1782,7 @@ function showPageRaw(name){
   }
   document.querySelectorAll('.page').forEach(p=>p.classList.remove('active'));
   document.getElementById('page-'+name).classList.add('active');
-  window.scrollTo(0,0); closeBurger();
+  closeBurger();window.scrollTo({top:0,behavior:'auto'});
 }
 function showPage(name){
   _navStack.length=0;
@@ -1771,12 +1793,7 @@ function goBack(){
   const prev=_navStack.pop();
   if(!prev){ showPage('main'); return; }
   if(prev.type==='forum'){unsubForumPosts();showSection('forum');return;}
-  if(prev.type==='saved'){
-    unsubForumPosts();
-    showPageRaw('main');
-    showSection('saved');
-    return;
-  }
+  if(prev.type==='saved'){showSection('saved');return;}
   if(prev.type==='main'){
     showPageRaw('main');
     try{history.replaceState({page:'main'},'',baseUrl());}catch(_){}
@@ -1792,14 +1809,15 @@ function goBack(){
   }
 }
 function showSection(sec){
+  const target=document.getElementById('sec-'+sec);if(!target)return;
   _navStack.length=0;
-  showPageRaw('main');
-  if(location.hash) try{history.replaceState({page:'main'},'',baseUrl());}catch(_){}
-  document.querySelectorAll('#nav-main-links a').forEach(a=>a.classList.remove('active'));
-  const el=document.getElementById('nav-'+sec); if(el)el.classList.add('active');
-  const target=document.getElementById('sec-'+sec);
-  if(target)setTimeout(()=>{try{target.scrollIntoView({behavior:'smooth'});}catch(_){target.scrollIntoView();}},50);
-  if(sec==='forum') renderForumThreads();
+  const page=sec==='saved'?'saved':'main';
+  if(page==='saved')renderSaved();
+  showPageRaw(page);
+  try{history.replaceState({page,section:sec},'',baseUrl());}catch(_){}
+  markNavSection(sec);
+  jumpToSection(target,true);
+  if(sec==='forum')renderForumThreads();
 }
 
 // ═══ NAV RENDER ═══════════════════════════════
@@ -3052,7 +3070,7 @@ window.addEventListener('unhandledrejection', e => { console.warn('Unhandled rej
 window.addEventListener('popstate',e=>{
   if(!_appReady) return;
   e.preventDefault();
-  if(_navStack.length>0){ goBack(); } else { showPageRaw('main'); }
+  if(_navStack.length>0){ goBack(); } else if(e.state?.page==='saved'){showSection('saved');}else if(e.state?.page==='main'&&e.state.section){showSection(e.state.section);}else { showPageRaw('main'); }
 });
 
 (function(){
@@ -3077,7 +3095,7 @@ onSiteDomReady(()=>{
     document.querySelectorAll('.fade-in').forEach(el=>obs.observe(el));
   } else { document.querySelectorAll('.fade-in').forEach(el=>el.classList.add('visible')); }
   setTimeout(()=>document.querySelectorAll('.fade-in').forEach(el=>el.classList.add('visible')),1500);
-  try{history.replaceState({page:'main'},'');}catch(_){}
+  try{history.scrollRestoration='manual';history.replaceState({page:'main'},'');}catch(_){}
   loadSiteData();
   renderNav();
   renderForumThreads();

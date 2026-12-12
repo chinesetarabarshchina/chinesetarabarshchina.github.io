@@ -111,6 +111,21 @@ async function onlineControls(browser,label,origin){
  await page.evaluate(()=>resetCatalogFilters());
  assert.deepEqual(await page.evaluate(()=>_cache.books.map(b=>b.id)),[2,12,9]);
  console.log('PASS: '+label+' catalog newest first, access filter and unchanged source order');
+ const normalized=await page.evaluate(()=>({progress:normalizeReaderProgress([null,4,null,2]),saved:normalizeSaved([null,{}, {id:'9',title:'Valid'},{id:-1}])}));
+ assert.deepEqual(normalized,{progress:{1:4,3:2},saved:[{id:'9',title:'Valid'}]});
+ await page.evaluate(()=>{currentUser={uid:'11111111-1111-4111-8111-111111111111',role:'user',email:'fixture@example.invalid',nickname:'Fixture'};_cache['saved_'+currentUser.uid]=[null,{id:9,title:'Средняя новелла'}];renderNav();showSection('saved');});
+ assert.equal(await page.locator('#saved-content .saved-card').count(),1);
+ for(const width of [320,375,390,768,1024,1440]){
+   await page.setViewportSize({width,height:812});
+   for(const name of ['works','blog','about','support','forum','saved']){
+    await page.evaluate(name=>showSection(name),name);
+    const geom=await page.evaluate(name=>{const el=document.getElementById('sec-'+name),r=el.getBoundingClientRect();return {section:r.width>0&&r.left>=-1&&r.right<=innerWidth+1,overflow:document.documentElement.scrollWidth>innerWidth+1};},name);
+    assert.ok(geom.section&&!geom.overflow,JSON.stringify({name,width,geom}));
+   }
+   await page.evaluate(()=>{showPage('profile');renderProfile();});
+   assert.ok(await page.locator('#page-profile').evaluate(e=>e.scrollWidth<=innerWidth+1),'profile horizontal overflow');
+ }
+ console.log('PASS: '+label+' legacy progress and malformed saved data; six section layouts and profile at six mobile/desktop widths');
  await ctx.close();console.log('PASS: '+label+' online settings at 320/375/390px, dark/light controls, guest login prompt and account note create/edit/delete');
 }
 

@@ -560,7 +560,7 @@ async function handleAuthChange(event, session){
     if(currentUser?.uid!==u.id){
       clearTimeout(_posDbTimer);clearTimeout(_posTimer);_posChapter=null;_cache['rp']={};_cache['subs']=[];_replyNotifs=[];_notifs=[];closeAccessModal();
       currentUser=null;_cache['access']=[];_cache['access_uid']=null;
-      renderNav();showAdminBars(false);
+      renderSaved();renderNav();showAdminBars(false);
       if(['chapter','admin','profile','forum-thread'].some(p=>document.getElementById('page-'+p)?.classList.contains('active')))showPageRaw('main');
     }
     let {data:profile,error:profileError} = await sb.from('users').select('*').eq('id', u.id).maybeSingle();
@@ -584,8 +584,8 @@ async function handleAuthChange(event, session){
       role: isAdmin ? 'admin' : (profile ? profile.role : 'user'),
       avatar: profile ? profile.avatar : null
     };
-    if(profile && profile.saved) _cache['saved_'+currentUser.uid] = profile.saved || [];
-    if(profile && profile.read_progress) _cache['rp'] = profile.read_progress || {};
+    _cache['saved_'+currentUser.uid] = normalizeSaved(profile?.saved);
+    _cache['rp'] = normalizeReaderProgress(profile?.read_progress);
     _cache['subs'] = (profile && Array.isArray(profile.subscriptions)) ? profile.subscriptions : [];
     await loadAccess();
     if(_liveAccessToken?.user?.id!==u.id||currentUser?.uid!==u.id)return;
@@ -612,7 +612,13 @@ async function handleAuthChange(event, session){
 }
 
 // ═══ ПРОГРЕСС ЧТЕНИЯ ══════════════════════════
-function getRP(){ return _cache['rp']||{}; }
+function normalizeReaderProgress(value){
+ if(!value||typeof value!=='object')return {};
+ if(!Array.isArray(value))return value;
+ return Object.fromEntries(Object.entries(value).filter(([k,v])=>/^\d+$/.test(k)&&v!==null));
+}
+function getRP(){const v=_cache['rp'];if(!v||typeof v!=='object'||Array.isArray(v))_cache['rp']=normalizeReaderProgress(v);return _cache['rp'];}
+function normalizeSaved(value){return Array.isArray(value)?value.filter(b=>b&&typeof b==='object'&&Number.isSafeInteger(Number(b.id))&&Number(b.id)>0):[];}
 function readerStorageKey(base){return currentUser?.uid?base+':'+currentUser.uid:base;}
 function readerLocalMap(base){try{const data=JSON.parse(localStorage.getItem(readerStorageKey(base))||'{}');return data&&typeof data==='object'&&!Array.isArray(data)?data:{};}catch(_){return {};}}
 async function sendReaderPosition(uid,bookId,entry){
@@ -633,7 +639,7 @@ async function syncOfflineReader(uid){
  try{
   const {data,error}=await sb.from('users').select('read_progress,banned').eq('id',uid).maybeSingle();
   if(error||!data||data.banned||currentUser?.uid!==uid)return;
-  const remote=data.read_progress||{},rp=getRP();
+  const remote=normalizeReaderProgress(data.read_progress),rp=getRP();
   for(const [k,v] of Object.entries(remote)){
    if(k.startsWith('pos_')){const b=k.slice(4);if(Number(v?.t)>Number(rp[k]?.t||0)){rp[k]=v;rp['last_'+b]=remote['last_'+b]||v.ch;}}
    else if(/^\d+$/.test(k))rp[k]=Math.max(Number(rp[k])||0,Number(v)||0);
@@ -803,39 +809,42 @@ async function saveProfile(){
   const uid=currentUser.uid;
   const {data,error}=await sb.from('users').update({nickname:nick}).eq('id',uid).select('nickname').single();
   if(error||!data){showMsg(msg,'Ошибка: '+(error?.message||'Сохранение не подтверждено'),'error');return;}
-  if(currentUser?.uid!==uid)return;
+  if(currentUser?.uid!==uid||_liveAccessToken?.user?.id!==uid)return;
   currentUser.nickname=data.nickname;
   if(pass){
     if(pass.length<6){showMsg(msg,'Минимум 6 символов.','error');return;}
     const {error:pe} = await sb.auth.updateUser({password:pass});
+    if(currentUser?.uid!==uid||_liveAccessToken?.user?.id!==uid)return;
     if(pe){showMsg(msg,'Ошибка смены пароля: '+pe.message,'error');return;}
   }
-  renderNav(); showMsg(msg,'Сохранено!','success');
+  document.getElementById('profile-password').value='';renderNav(); showMsg(msg,'Сохранено!','success');
 }
+let _avatarUploadBusy=false;
 async function handleAvatarUpload(e){
-  const f=e.target.files[0]; if(!f)return;
-  if(!currentUser) return;
-  // Сброс input — чтобы повторный выбор того же файла тоже срабатывал
+  const f=e.target.files[0],uid=currentUser?.uid;if(!f||!uid)return;
   e.target.value='';
+  if(_avatarUploadBusy)return;
+  if(f.size>20*1024*1024||!/^image\/(jpeg|png|webp|gif|heic|heif)$/i.test(f.type)){_alert('Выберите изображение размером до 20 МБ.');return;}
+  _avatarUploadBusy=true;
+  const stillOwn=()=>currentUser?.uid===uid&&_liveAccessToken?.user?.id===uid;
   try {
-    // Сжимаем картинку перед загрузкой (макс 256x256, всегда jpeg)
-    const compressed = await compressImage(f, 256);
-    // Путь всегда одинаковый — upsert заменит старый файл без ошибок
-    const path = currentUser.uid + '/avatar.jpg';
-    const {error: upErr} = await sb.storage.from('avatars').upload(path, compressed, {upsert: true, contentType: 'image/jpeg'});
-    if(upErr) throw upErr;
-    const {data: urlData} = sb.storage.from('avatars').getPublicUrl(path);
-    const avatarUrl = urlData.publicUrl + '?t=' + Date.now(); // cache bust
-    currentUser.avatar = avatarUrl;
-    // Инвалидируем кэш аватара для этого пользователя
-    if(_cache['users'] && _cache['users'][currentUser.uid]) {
-      _cache['users'][currentUser.uid].avatar = avatarUrl;
-    }
-    await sb.from('users').update({avatar: avatarUrl}).eq('id', currentUser.uid);
-    renderProfile(); renderNav();
-  } catch(err) {
-    _alert('Ошибка загрузки аватара: ' + err.message);
-  }
+    const compressed=await compressImage(f,256);
+    if(!stillOwn())return;
+    const path=uid+'/avatar.jpg';
+    const {error:upErr}=await sb.storage.from('avatars').upload(path,compressed,{upsert:true,contentType:'image/jpeg'});
+    if(upErr)throw upErr;
+    if(!stillOwn())return;
+    const {data:urlData}=sb.storage.from('avatars').getPublicUrl(path);
+    const avatarUrl=urlData.publicUrl+'?t='+Date.now();
+    const {data,error}=await sb.from('users').update({avatar:avatarUrl}).eq('id',uid).select('avatar').single();
+    if(error||!data?.avatar)throw new Error(error?.message||'Сервер не подтвердил аватар');
+    if(!stillOwn())return;
+    currentUser.avatar=data.avatar;
+    if(_cache['users']?.[uid])_cache['users'][uid].avatar=data.avatar;
+    if(document.getElementById('page-profile').classList.contains('active'))renderProfile();
+    renderNav();
+  }catch(err){if(stillOwn())_alert('Ошибка загрузки аватара: '+err.message);}
+  finally{_avatarUploadBusy=false;}
 }
 
 function compressImage(file, maxSize){
@@ -1078,8 +1087,11 @@ async function buyBook(method){
   const pa=_pendingAccessAction; if(!pa) return;
   const msg=document.getElementById('access-msg');
   if(!currentUser){ closeAccessModal(); openAuthModal('login'); return; }
+  const uid=currentUser.uid;
+  if(_liveAccessToken?.user?.id!==uid)return;
   msg.innerHTML='<p style="color:var(--muted)">Создаём платёж…</p>';
   const {data,error}=await sb.functions.invoke('platega-create',{body:{book_id:Number(pa.bookId),method,return_url:location.origin+location.pathname}});
+  if(currentUser?.uid!==uid||_liveAccessToken?.user?.id!==uid||_pendingAccessAction!==pa)return;
   if(error||!data||data.error){ msg.innerHTML='<p style="color:var(--red)">'+((data&&data.error)?esc(data.error):'Онлайн-оплата скоро будет доступна. Пока можно получить доступ по коду — напишите на chinesetarabarshchina@gmail.com')+'</p>'; return; }
   if(data.already){ await loadAccess(); closeAccessModal(); openBookDetail(pa.bookId); return; }
   try{ sessionStorage.setItem('_payBook',String(pa.bookId)); }catch(_){}
@@ -2075,19 +2087,19 @@ async function deleteComment(key,cid){
 }
 
 // ═══ СОХРАНЁННОЕ ══════════════════════════════
-function isSavedBook(id){ return !!currentUser&&getData('saved_'+currentUser.uid,[]).some(x=>String(x.id)===String(id)); }
+function isSavedBook(id){ return !!currentUser&&normalizeSaved(getData('saved_'+currentUser.uid,[])).some(x=>String(x.id)===String(id)); }
 let _savedSaving=false;
 async function toggleSave(id){
   if(!currentUser){openAuthModal('login');return;}
   if(_savedSaving)return;_savedSaving=true;
-  const uid=currentUser.uid,key='saved_'+uid,old=getData(key,[]);
+  const uid=currentUser.uid,key='saved_'+uid,old=normalizeSaved(getData(key,[]));
   const saved=old.filter(x=>String(x.id)!==String(id));
   if(saved.length===old.length){const b=getData('books',[]).find(x=>String(x.id)===String(id));if(b)saved.push({id:b.id,title:b.title,author:b.author,badge:b.badge});}
   try{
     const {data,error}=await sb.from('users').update({saved}).eq('id',uid).select('saved').single();
     if(error||!data)throw new Error(error?.message||'Сервер не подтвердил сохранение');
     if(currentUser?.uid!==uid)return;
-    _cache[key]=Array.isArray(data.saved)?data.saved:[];renderSaved();
+    _cache[key]=normalizeSaved(data.saved);renderSaved();
     const modal=document.getElementById('book-modal');
     if(modal?.classList.contains('active'))openBookModal(id);
   }catch(e){_alert('Не удалось сохранить произведение: '+e.message);}finally{_savedSaving=false;}
@@ -2098,7 +2110,7 @@ function renderSaved(){
     cont.innerHTML='<div class="locked-notice"><a onclick="openAuthModal(\'login\')" style="color:var(--red);cursor:pointer;text-decoration:underline">Войдите</a> или <a onclick="openAuthModal(\'register\')" style="color:var(--red);cursor:pointer;text-decoration:underline">зарегистрируйтесь</a>, чтобы сохранять произведения.</div>';
     return;
   }
-  const saved=getData('saved_'+currentUser.uid,[]).map(b=>getData('books',[]).find(x=>String(x.id)===String(b.id))||b);
+  const saved=normalizeSaved(getData('saved_'+currentUser.uid,[])).map(b=>getData('books',[]).find(x=>String(x.id)===String(b.id))||b);
   if(!saved.length){cont.innerHTML='<p style="color:var(--muted)">Вы ещё ничего не сохранили.</p>';return;}
   cont.innerHTML='<div class="saved-grid">'+saved.map(b=>{
     const prog=bookProgress(b.id);

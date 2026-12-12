@@ -38,7 +38,7 @@ h1{font-family:'Playfair Display',serif;font-weight:700;color:var(--red);font-si
 .price small{font-size:1.2rem;color:var(--muted);font-weight:400}
 .once{color:var(--ok);font-size:.92rem;margin-bottom:18px}
 .row{display:flex;justify-content:space-between;padding:9px 0;border-top:1px dashed var(--line);font-size:.95rem}
-.row span:first-child{color:var(--muted)}
+.row span:first-child{color:var(--muted)}.row span:last-child{min-width:0;text-align:right;overflow-wrap:anywhere}.row{gap:12px}.wrap>*{min-width:0}.book>*{min-width:0}.book h1,.top .brand,.msg{overflow-wrap:anywhere}.brand img{flex:none}.back{flex:none}.m{min-width:0}.m span{min-width:0;overflow-wrap:anywhere}
 .btn{width:100%;margin-top:20px;border:0;border-radius:12px;padding:16px;font:500 1.08rem 'EB Garamond',serif;cursor:pointer;color:#fff;
  background:linear-gradient(135deg,var(--red),#b0322a);box-shadow:0 10px 24px rgba(139,26,26,.32);display:flex;gap:10px;justify-content:center;align-items:center;transition:transform .15s,box-shadow .15s}
 .btn:hover{transform:translateY(-1px);box-shadow:0 14px 30px rgba(139,26,26,.4)}
@@ -166,6 +166,11 @@ function msg(t,ok){const m=$('msg');m.className='msg '+(ok?'ok':'err');m.textCon
   if(sessionError)throw new Error('Не удалось проверить вход. Обновите страницу или войдите заново.');
   const session=sessionData?.session;
   if(!session){ $('acc').textContent='не выполнен вход'; $('go').style.display='none'; $('login').style.display='block'; return; }
+  const checkoutUid=session.user.id;
+  let checkoutChanged=false;
+  function invalidateCheckout(){checkoutChanged=true;$('go').disabled=true;$('promo-input').disabled=true;$('promo-apply').disabled=true;$('promo-box').hidden=true;$('acc').textContent='Аккаунт изменился';msg('Аккаунт изменился. Обновите страницу для нового заказа.');}
+  sb.auth.onAuthStateChange((event,next)=>{if(event==='SIGNED_OUT'||next?.user?.id!==checkoutUid)invalidateCheckout();});
+  async function checkoutSessionCurrent(){if(checkoutChanged)return null;const r=await sb.auth.getSession();const live=r.data?.session;if(r.error||!live||live.user?.id!==checkoutUid){invalidateCheckout();return null;}return live;}
   $('acc').textContent=session.user.email;
   const {data:has,error:accessError}=await sb.from('book_access').select('book_id').eq('user_id',session.user.id).eq('book_id',bookId).maybeSingle();
   if(accessError)throw new Error('Не удалось проверить доступ к книге. Повторите попытку после обновления страницы.');
@@ -176,7 +181,7 @@ function msg(t,ok){const m=$('msg');m.className='msg '+(ok?'ok':'err');m.textCon
   $('promo-box').hidden=special;
   $('promo-input').oninput=()=>{resetPromo();if(!busy)$('go').disabled=!!$('promo-input').value.trim();};
   $('promo-apply').onclick=async()=>{
-    if(busy)return;
+    if(busy||checkoutChanged)return;
     const code=$('promo-input').value.trim().toUpperCase();
     resetPromo();if(!code){$('go').disabled=false;return;}
     const seq=quoteRequest;
@@ -184,14 +189,14 @@ function msg(t,ok){const m=$('msg');m.className='msg '+(ok?'ok':'err');m.textCon
     try{
       const personal=/^NEXT-[0-9A-F]{24}$/.test(code);
       const {data,error}=personal?await sb.rpc('shop_quote',{p_book:bookId,p_kind:'loyalty',p_second:null,p_code:code}):await sb.rpc('quote_promo',{p_book:bookId,p_code:code});
-      if(seq!==quoteRequest)return;
+      if(seq!==quoteRequest||checkoutChanged)return;
       if(error||!data||data.error||(!personal&&!data.code)||!Number.isFinite(Number(data.amount)))throw new Error(data?.error||'Не удалось проверить промокод');
       applied=personal?code:data.code;appliedKind=personal?'loyalty':'';amount=Number(data.amount);
       $('price').textContent=priceText(amount);
       $('promo-info').textContent='Скидка '+data.percent+'% · обычная цена '+priceText(data.original_amount);
       $('go').disabled=false;
     }catch(e){if(seq===quoteRequest)$('promo-info').textContent=e.message;}
-    finally{$('promo-apply').disabled=false;}
+    finally{if(!checkoutChanged)$('promo-apply').disabled=false;}
   };
   if(special){
     let code=null;
@@ -202,15 +207,17 @@ function msg(t,ok){const m=$('msg');m.className='msg '+(ok?'ok':'err');m.textCon
     $('price').textContent=priceText(amount);$('special-info').hidden=false;
     $('special-info').textContent=mode==='gift'?'Подарок появится в разделе «Предложения» после подтверждения платежа.':'Обычная стоимость '+priceText(r.data.original_amount)+' · экономия '+priceText(Number(r.data.original_amount)-amount)+'. С другими скидками не суммируется.';
   }
+  if(!await checkoutSessionCurrent())return;
   $('go').disabled=false;
   $('go').onclick=async()=>{
-    if(busy||($('promo-input').value.trim()&&!applied))return;
+    if(busy||checkoutChanged||($('promo-input').value.trim()&&!applied))return;
     busy=true;$('promo-input').disabled=true;$('promo-apply').disabled=true;document.querySelectorAll('.m').forEach(b=>b.disabled=true);
     $('go').disabled=true; $('got').textContent='Создаём платёж…';
     let data,error;
-    try{({data,error}=await sb.functions.invoke('platega-create',{body:{book_id:bookId,method,return_url:mode==='gift'?home+'shop.html':home,promo_code:appliedKind?null:applied||null,expected_amount:amount,analytics_session:checkoutSession,...(appliedKind?{shop_kind:appliedKind,second_book_id:appliedKind==='bundle'?second:null,shop_code:appliedKind==='loyalty'?applied:null}:{})}}));}
+    try{const live=await checkoutSessionCurrent();if(!live)return;({data,error}=await sb.functions.invoke('platega-create',{...(live.access_token?{headers:{Authorization:'Bearer '+live.access_token}}:{}),body:{book_id:bookId,method,return_url:mode==='gift'?home+'shop.html':home,promo_code:appliedKind?null:applied||null,expected_amount:amount,analytics_session:checkoutSession,...(appliedKind?{shop_kind:appliedKind,second_book_id:appliedKind==='bundle'?second:null,shop_code:appliedKind==='loyalty'?applied:null}:{})}}));}
     catch(e){error=e;}
-    finally{busy=false;$('promo-input').disabled=false;$('promo-apply').disabled=false;document.querySelectorAll('.m').forEach(b=>b.disabled=false);}
+    finally{busy=false;if(!checkoutChanged){$('promo-input').disabled=false;$('promo-apply').disabled=false;document.querySelectorAll('.m').forEach(b=>b.disabled=false);}}
+    if(!await checkoutSessionCurrent())return;
     if(error&&error.context?.json){try{data=await error.context.json();}catch(_){}}
     if(data&&data.redirect){try{const u=new URL(data.redirect);if(u.protocol==='https:'&&!u.username&&!u.password){location.assign(u.href);return;}}catch(_){}msg('Некорректная ссылка оплаты.');$('go').disabled=false;$('got').textContent='Оплатить '+mname;return;}
     if(data&&data.already){ msg('У вас уже есть доступ ✓',true); return; }

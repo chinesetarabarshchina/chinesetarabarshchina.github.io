@@ -6,6 +6,8 @@ const money=n=>Number(n).toLocaleString('ru-RU',{maximumFractionDigits:2})+' ₽
 const q=new URLSearchParams(location.search),requested=Number(q.get('book')),gift=(location.hash.match(/^#gift=([0-9a-f-]{36})$/i)||[])[1];
 const giftValid=gift&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(gift);
 let books=[],owned=new Set(),user=null,personal=null,epoch=0,claimDone=false;
+// A gift link may be opened in an already active tab.
+window.addEventListener('hashchange',()=>{if(location.hash.startsWith('#gift='))location.reload();});
 function node(tag,text){const e=document.createElement(tag);if(text!=null)e.textContent=text;return e;}
 function link(id,path){const e=$(id);if(path){e.href=path;e.setAttribute('aria-disabled','false');}else{e.removeAttribute('href');e.setAttribute('aria-disabled','true');}}
 function pay(id,mode,second){return 'pay.html?book='+encodeURIComponent(id)+'&mode='+mode+(second?'&second='+encodeURIComponent(second):'');}

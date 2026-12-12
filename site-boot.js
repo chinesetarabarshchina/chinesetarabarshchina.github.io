@@ -19,7 +19,7 @@
       document.head.appendChild(script);
     });
   };
-  const RELEASE='20261212-06';
+  const RELEASE='20261212-07';
   let refreshing=false,lastUpdateCheck=0;
   window.refreshSiteApp=async function(){
     if(refreshing)return;refreshing=true;
@@ -100,7 +100,7 @@
         window.loadSiteDependency('https://telegram.org/js/telegram-web-app.js',()=>window.Telegram?.WebApp,3500).catch(()=>{});
       }
       await window.loadSiteDependency('vendor/supabase-2.49.4.js',()=>window.supabase?.createClient,9000);
-      await window.loadSiteDependency('site-app.js?v=20261212-06',()=>window.__siteAppReady===true,10000);
+      await window.loadSiteDependency('site-app.js?v=20261212-07',()=>window.__siteAppReady===true,10000);
     }catch(e){console.warn('Site startup failed:',e?.message);await fallback();}
   }
   if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',start,{once:true});else start();

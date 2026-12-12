@@ -31,6 +31,8 @@ async function onlineControls(browser,label,origin){
   await openChapter(fixture.id,0);
  },{fixture,prose});
  await page.locator('#chapter-content p[data-p]').first().waitFor();
+ await page.evaluate(()=>{const b=_cache.books[0];b.genre='Проза';_cache.books.push({id:992,title:'Похожая новелла',author:b.author,genre:'Проза',access_enabled:false});_cache.chapters.push({id:'related',book_id:992,title:'Глава',order:0,publish_at:null});renderChapterRecommendations(b,0,[{id:'demo-online'}]);});
+ await page.locator('#chapter-recommendations').getByText('Похожая новелла',{exact:true}).waitFor();
  await page.locator('.reader-toolbar summary').click();
  for(const width of [375,320,390]){
   await page.setViewportSize({width,height:812});

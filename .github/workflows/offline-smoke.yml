@@ -6,6 +6,11 @@ on:
       - 'offline*'
       - 'reader-pager.*'
       - 'reader-controls.css'
+      - 'shop*'
+      - 'pay.html'
+      - 'supabase_shop.sql'
+      - 'supabase/functions/platega-create/**'
+      - 'tests/shop-smoke.cjs'
       - 'reader-guide.*'
       - 'site-app.js'
       - 'site-boot.js'
@@ -19,6 +24,11 @@ on:
       - 'reader-pager.js'
       - 'reader-pager.css'
       - 'reader-controls.css'
+      - 'shop*'
+      - 'pay.html'
+      - 'supabase_shop.sql'
+      - 'supabase/functions/platega-create/**'
+      - 'tests/shop-smoke.cjs'
       - 'tests/reader-mobile.cjs'
       - 'reader-guide.html'
       - 'reader-guide.pdf'
@@ -44,9 +54,12 @@ jobs:
           node --check offline-store.js
           node --check offline-reader.js
           node --check sw.js
+          node --check shop.js
+          node --check tests/shop-smoke.cjs
           npm install --no-save --ignore-scripts playwright@1.51.1
           if ! command -v google-chrome >/dev/null; then npx playwright install chromium; fi
           node --check reader-pager.js
           node tests/offline-smoke.cjs
           npx playwright install --with-deps webkit
           node tests/reader-mobile.cjs
+          node tests/shop-smoke.cjs

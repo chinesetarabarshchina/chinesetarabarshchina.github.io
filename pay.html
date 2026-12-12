@@ -44,7 +44,7 @@ h1{font-family:'Playfair Display',serif;font-weight:700;color:var(--red);font-si
 .btn:hover{transform:translateY(-1px);box-shadow:0 14px 30px rgba(139,26,26,.4)}
 .btn:disabled{opacity:.6;cursor:default;transform:none}
 .sbp{width:26px;height:26px;border-radius:6px;background:#fff;padding:2px;object-fit:contain}
-.methods{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:16px}
+.methods{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:16px}.m{min-height:48px}@media(max-width:360px){.pay{padding:18px 14px}.methods{grid-template-columns:1fr}}
 .m{display:flex;align-items:center;gap:10px;padding:12px;border:1.5px solid var(--line);border-radius:12px;background:transparent;color:var(--ink);font:inherit;font-size:.95rem;cursor:pointer;text-align:left;transition:border-color .15s,background .15s}
 .m img{width:34px;height:34px;border-radius:8px;background:#fff;padding:3px;object-fit:contain;flex:none}
 .m small{display:block;color:var(--muted);font-size:.78rem}
@@ -64,7 +64,7 @@ footer a{color:var(--muted)}
 <script>try{var t=localStorage.getItem('theme');if(t==='dark')document.body.classList.add('dark')}catch(e){}</script>
 <header class="top">
   <a class="brand" href="./"><img src="favicon.png" alt="">Китайская тарабарщина</a>
-  <a class="back" href="./">← На сайт</a>
+  <a class="back" href="shop.html">Предложения</a>
 </header>
 
 <main class="wrap">
@@ -72,12 +72,12 @@ footer a{color:var(--muted)}
     <div class="book">
       <div class="cover" id="cover"></div>
       <div>
-        <div class="tag">Полный доступ к переводу</div>
+        <div class="tag" id="order-tag">Полный доступ к переводу</div>
         <h1 id="title" class="skel">Загрузка…</h1>
         <div class="author" id="author"></div>
       </div>
     </div>
-    <ul class="perks">
+    <div id="order-extra" hidden style="margin-top:18px;padding:14px;border:1px solid var(--line);border-radius:12px;background:var(--card)"></div><ul class="perks" id="perks">
       <li><div class="ic">✦</div><div><b>Все главы сразу</b><span>Открываются все закрытые главы этого произведения.</span></div></li>
       <li><div class="ic">∞</div><div><b>Навсегда</b><span>Разовая оплата, без подписки и автосписаний.</span></div></li>
       <li><div class="ic">⚡</div><div><b>Мгновенно</b><span>Доступ открывается автоматически сразу после оплаты и привязывается к вашему аккаунту.</span></div></li>
@@ -87,7 +87,7 @@ footer a{color:var(--muted)}
   <aside class="pay">
     <div class="lbl">К оплате</div>
     <div class="price" id="price">—</div>
-    <div class="once">Разовый платёж · доступ навсегда</div>
+    <div class="once" id="order-once">Разовый платёж · доступ навсегда</div><div id="special-info" role="status" hidden class="note"></div>
     <div id="promo-box" hidden style="margin:12px 0">
       <label for="promo-input" class="lbl">Промокод</label>
       <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:6px"><input id="promo-input" maxlength="32" autocomplete="off" placeholder="Введите код" style="min-width:0;flex:1;padding:8px;font:inherit;color:var(--ink);background:var(--bg);border:1px solid var(--line)"><button id="promo-apply" type="button" class="btn2" style="width:auto;margin:0">Применить</button></div>
@@ -125,13 +125,16 @@ function readCatalogAnalyticsPreference(){
  return '';
 }
 
-const bookId=Number(new URLSearchParams(location.search).get('book'));
+const params=new URLSearchParams(location.search),bookId=Number(params.get('book')),mode=params.get('mode')||'',second=Number(params.get('second'));
+const special=['bundle','gift','loyalty'].includes(mode);
+$('login').href='./?shop_login=1';$('login').addEventListener('click',()=>{try{sessionStorage.setItem('shop-return-v1',location.pathname+location.search+location.hash);}catch(_){}});
+
 let method=2,mname='по СБП';
 document.querySelectorAll('.m').forEach(b=>b.onclick=()=>{document.querySelectorAll('.m').forEach(x=>x.classList.remove('on'));b.classList.add('on');method=Number(b.dataset.m);mname=b.dataset.n;$('goi').src=b.dataset.i;$('got').textContent='Оплатить '+mname;});
 const home=location.origin+location.pathname.replace(/pay\.html$/,'');
 function msg(t,ok){const m=$('msg');m.className='msg '+(ok?'ok':'err');m.textContent=t;}
 (async()=>{
-  if(!Number.isSafeInteger(bookId)||bookId<=0){ $('title').textContent='Книга не найдена';$('title').classList.remove('skel');return; }
+  if((mode&&!special)||!Number.isSafeInteger(bookId)||bookId<=0||(mode==='bundle'&&(!Number.isSafeInteger(second)||second<=0||second===bookId))){ $('title').textContent='Книга не найдена';$('title').classList.remove('skel');return; }
   const {data:b,error:bookError}=await sb.from('books').select('id,title,author,cover,price,access_enabled').eq('id',bookId).maybeSingle();
   if(bookError)throw new Error('Не удалось загрузить произведение. Проверьте подключение и обновите страницу.');
   if(!b){ $('title').textContent='Книга не найдена';$('title').classList.remove('skel');return; }
@@ -149,6 +152,16 @@ function msg(t,ok){const m=$('msg');m.className='msg '+(ok?'ok':'err');m.textCon
   $('author').textContent=b.author||'';
   if(!b.access_enabled||!Number.isFinite(Number(b.price))||Number(b.price)<=0){ $('price').textContent='—'; msg('Эта книга не продаётся.'); return; }
   $('price').innerHTML=Number(b.price).toLocaleString('ru-RU')+' <small>₽</small>';
+  if(mode==='bundle'){
+    const r=await sb.from('books').select('id,title,author,price,access_enabled').eq('id',second).maybeSingle(),other=r.data;
+    if(r.error||!other?.access_enabled||!(Number(other.price)>0))throw new Error('Вторая книга недоступна для покупки.');
+    $('order-tag').textContent='Комплект из двух произведений';$('order-extra').hidden=false;$('order-extra').textContent='В комплекте также: '+other.title+' · '+Number(other.price).toLocaleString('ru-RU')+' ₽';
+    $('price').textContent=(Math.round((Number(b.price)+Number(other.price))*90)/100).toLocaleString('ru-RU')+' ₽';
+    $('order-once').textContent='Две книги · скидка 10% · разовый платёж';
+  }else if(mode==='gift'){
+    $('order-tag').textContent='Подарочный доступ';$('order-once').textContent='Один подарок · разовый платёж';
+    $('perks').replaceChildren(...['После подтверждения оплаты ссылка появится в разделе «Предложения».','Отправьте ссылку другу. Получатель должен войти в свой аккаунт.','Ссылка одноразовая. Доступ открывается получателю, а не покупателю.'].map(t=>{const li=document.createElement('li');li.textContent=t;return li;}));
+  }else if(mode==='loyalty'){$('order-tag').textContent='Персональная скидка';$('order-once').textContent='Следующая покупка · скидка 10%';}
   const {data:sessionData,error:sessionError}=await sb.auth.getSession();
   if(sessionError)throw new Error('Не удалось проверить вход. Обновите страницу или войдите заново.');
   const session=sessionData?.session;
@@ -156,11 +169,11 @@ function msg(t,ok){const m=$('msg');m.className='msg '+(ok?'ok':'err');m.textCon
   $('acc').textContent=session.user.email;
   const {data:has,error:accessError}=await sb.from('book_access').select('book_id').eq('user_id',session.user.id).eq('book_id',bookId).maybeSingle();
   if(accessError)throw new Error('Не удалось проверить доступ к книге. Повторите попытку после обновления страницы.');
-  if(has){ msg('У вас уже есть доступ к этой книге ✓',true); $('go').style.display='none'; return; }
-  let applied='',amount=Number(b.price),busy=false,quoteRequest=0;
+  if(has&&mode!=='gift'){ msg('У вас уже есть доступ к этой книге ✓',true); $('go').style.display='none'; return; }
+  let applied='',appliedKind='',amount=Number(b.price),busy=false,quoteRequest=0;
   const priceText=v=>Number(v).toLocaleString('ru-RU',{maximumFractionDigits:2})+' ₽';
-  const resetPromo=()=>{quoteRequest++;applied='';amount=Number(b.price);$('price').textContent=priceText(amount);$('promo-info').textContent='';};
-  $('promo-box').hidden=false;
+  const resetPromo=()=>{quoteRequest++;applied='';appliedKind='';amount=Number(b.price);$('price').textContent=priceText(amount);$('promo-info').textContent='';};
+  $('promo-box').hidden=special;
   $('promo-input').oninput=()=>{resetPromo();if(!busy)$('go').disabled=!!$('promo-input').value.trim();};
   $('promo-apply').onclick=async()=>{
     if(busy)return;
@@ -169,23 +182,33 @@ function msg(t,ok){const m=$('msg');m.className='msg '+(ok?'ok':'err');m.textCon
     const seq=quoteRequest;
     $('go').disabled=true;$('promo-apply').disabled=true;
     try{
-      const {data,error}=await sb.rpc('quote_promo',{p_book:bookId,p_code:code});
+      const personal=/^NEXT-[0-9A-F]{24}$/.test(code);
+      const {data,error}=personal?await sb.rpc('shop_quote',{p_book:bookId,p_kind:'loyalty',p_second:null,p_code:code}):await sb.rpc('quote_promo',{p_book:bookId,p_code:code});
       if(seq!==quoteRequest)return;
-      if(error||!data||data.error||!data.code||!Number.isFinite(Number(data.amount)))throw new Error(data?.error||'Не удалось проверить промокод');
-      applied=data.code;amount=Number(data.amount);
+      if(error||!data||data.error||(!personal&&!data.code)||!Number.isFinite(Number(data.amount)))throw new Error(data?.error||'Не удалось проверить промокод');
+      applied=personal?code:data.code;appliedKind=personal?'loyalty':'';amount=Number(data.amount);
       $('price').textContent=priceText(amount);
       $('promo-info').textContent='Скидка '+data.percent+'% · обычная цена '+priceText(data.original_amount);
       $('go').disabled=false;
     }catch(e){if(seq===quoteRequest)$('promo-info').textContent=e.message;}
     finally{$('promo-apply').disabled=false;}
   };
+  if(special){
+    let code=null;
+    if(mode==='loyalty'){const r=await sb.rpc('shop_my');if(r.error||!r.data?.loyalty_code)throw new Error('Персональный промокод недоступен. Проверьте раздел «Предложения».');code=r.data.loyalty_code;}
+    const r=await sb.rpc('shop_quote',{p_book:bookId,p_kind:mode,p_second:mode==='bundle'?second:null,p_code:code});
+    if(r.error||!r.data||r.data.error||!Number.isFinite(Number(r.data.amount)))throw new Error(r.data?.error||'Не удалось проверить стоимость заказа.');
+    amount=Number(r.data.amount);applied=code||'';appliedKind=mode;
+    $('price').textContent=priceText(amount);$('special-info').hidden=false;
+    $('special-info').textContent=mode==='gift'?'Подарок появится в разделе «Предложения» после подтверждения платежа.':'Обычная стоимость '+priceText(r.data.original_amount)+' · экономия '+priceText(Number(r.data.original_amount)-amount)+'. С другими скидками не суммируется.';
+  }
   $('go').disabled=false;
   $('go').onclick=async()=>{
     if(busy||($('promo-input').value.trim()&&!applied))return;
     busy=true;$('promo-input').disabled=true;$('promo-apply').disabled=true;document.querySelectorAll('.m').forEach(b=>b.disabled=true);
     $('go').disabled=true; $('got').textContent='Создаём платёж…';
     let data,error;
-    try{({data,error}=await sb.functions.invoke('platega-create',{body:{book_id:bookId,method,return_url:home,promo_code:applied||null,expected_amount:amount,analytics_session:checkoutSession}}));}
+    try{({data,error}=await sb.functions.invoke('platega-create',{body:{book_id:bookId,method,return_url:mode==='gift'?home+'shop.html':home,promo_code:appliedKind?null:applied||null,expected_amount:amount,analytics_session:checkoutSession,...(appliedKind?{shop_kind:appliedKind,second_book_id:appliedKind==='bundle'?second:null,shop_code:appliedKind==='loyalty'?applied:null}:{})}}));}
     catch(e){error=e;}
     finally{busy=false;$('promo-input').disabled=false;$('promo-apply').disabled=false;document.querySelectorAll('.m').forEach(b=>b.disabled=false);}
     if(error&&error.context?.json){try{data=await error.context.json();}catch(_){}}

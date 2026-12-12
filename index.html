@@ -1470,7 +1470,7 @@
     <a onclick="showSection('about');closeBurger()" id="nav-about">О проекте</a>
     <a onclick="showSection('support');closeBurger()" id="nav-support" style="color:var(--gold)">✦ Ранний доступ</a>
     <a onclick="showSection('saved');closeBurger()" id="nav-saved">Сохранённое</a>
-    <a href="offline.html">Офлайн-библиотека</a><a href="reader-guide.pdf" target="_blank" rel="noopener">Инструкция (PDF)</a>
+    <a href="shop.html">Предложения и подарки</a><a href="offline.html">Офлайн-библиотека</a><a href="reader-guide.pdf" target="_blank" rel="noopener">Инструкция (PDF)</a>
     <a onclick="installApp();closeBurger()" class="install-link" style="display:none">📲 Приложение</a>
     <a onclick="showSection('forum');closeBurger()" id="nav-forum">Форум</a>
     <a href="#messages" onclick="event.preventDefault();openPrivateChat()" id="nav-dm">Сообщения <span class="dm-count" data-dm-count hidden></span></a>
@@ -1521,7 +1521,7 @@
       <h2>Переводы</h2>
       <p>Все работы выходят в моём <a href="https://t.me/tarabarshinachina" target="_blank" style="color:var(--red);text-decoration:none;border-bottom:1px solid var(--gold)">Telegram-канале</a> и здесь, на сайте. Нажми на карточку, чтобы узнать подробнее и начать читать.</p>
 
-      <div class="catalog-filters">
+      <div class="shop-catalog-banner"><div><strong>Больше любимых историй</strong><p>Две новеллы со скидкой 10%, подарки друзьям и персональная скидка на следующую покупку.</p></div><a class="btn-plain filled" href="shop.html">Предложения</a></div><div class="catalog-filters">
 <div class="form-group"><label for="catalog-query">Поиск</label><input id="catalog-query" placeholder="Название, автор…" oninput="renderWorksGrid()"></div>
 <div class="form-group"><label for="catalog-genre">Жанр</label><select id="catalog-genre" onchange="renderWorksGrid()"><option value="">Все жанры</option></select></div>
 <div class="form-group"><label for="catalog-translator">Переводчик</label><select id="catalog-translator" onchange="renderWorksGrid()"><option value="">Все переводчики</option></select></div>
@@ -1709,7 +1709,7 @@
   <div class="section">
     <div id="chapter-header"></div>
     <div class="chapter-content" id="chapter-content" style="margin-top:28px"></div>
-    <div class="chapter-nav-bar" id="chapter-nav"></div>
+    <div class="chapter-nav-bar" id="chapter-nav"></div><section id="chapter-recommendations" class="shop-recommendations" hidden></section>
     <div id="chapter-reactions" style="margin:24px 0;display:flex;gap:10px;flex-wrap:wrap;align-items:center"></div>
     <div class="comments-wrap" id="chapter-comments"></div>
   </div>
@@ -1738,7 +1738,7 @@
           <button class="btn-plain" onclick="logout()">Выйти</button>
         </div>
         <button class="btn-plain" type="button" style="margin-top:16px" onclick="openPrivateChat()">Личные сообщения <span class="dm-count" data-dm-count hidden></span></button>
-        <div id="translator-workspace" hidden style="margin-top:24px;padding:16px;border:1px solid var(--divider)"></div>
+        <div style="margin-top:16px"><a class="btn-plain" href="shop.html">Мои подарки и промокоды</a></div><div id="translator-workspace" hidden style="margin-top:24px;padding:16px;border:1px solid var(--divider)"></div>
         <div id="admin-mfa-panel" style="display:none;margin-top:24px;padding:16px;border:1px solid var(--divider)">
           <div class="section-tag">Безопасность администратора</div>
           <p id="admin-mfa-status" style="color:var(--muted)">Проверка двухфакторной защиты…</p>
@@ -2163,8 +2163,8 @@
 </div>
 
 <!-- Supabase SDK -->
-<link rel="stylesheet" href="reader-pager.css?v=2"><link rel="stylesheet" href="reader-controls.css?v=2"><script src="reader-pager.js?v=3" defer></script><script src="offline-store.js?v=10" defer></script>
-<script src="site-boot.js?v=20261211-27" defer></script>
+<link rel="stylesheet" href="reader-pager.css?v=2"><link rel="stylesheet" href="reader-controls.css?v=2"><link rel="stylesheet" href="shop-site.css?v=1"><script src="reader-pager.js?v=3" defer></script><script src="offline-store.js?v=10" defer></script>
+<script src="site-boot.js?v=20261212-01" defer></script>
 
 <!-- ══════════════ TYPO MODAL ══════════════ -->
 <div class="modal-overlay" id="typo-modal" onclick="if(event.target===this)closeTypoModal()">

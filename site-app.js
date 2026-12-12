@@ -585,6 +585,7 @@ async function handleAuthChange(event, session){
     await syncOfflineReader(u.id);
     if(_liveAccessToken?.user?.id!==u.id||currentUser?.uid!==u.id)return;
     closeAuthModal(); renderNav(); showAdminBars(currentUser.role==='admin');
+    if(resumeShopLogin())return;
     // Очищаем поля формы входа
     try{document.getElementById('login-password').value='';document.getElementById('login-msg').innerHTML='';}catch(_){}
     renderWorksGrid(); renderBlogPosts(); renderSaved();
@@ -928,6 +929,7 @@ function closeBurger(){
 }
 
 // ═══ BOOK MODAL ═══════════════════════════════
+function shopBookLinks(b){if(!b?.access_enabled||!(Number(b.price)>0))return '';const id=Number(b.id);if(!Number.isSafeInteger(id)||id<=0)return '';return '<div class="shop-book-links">'+(!isBookUnlocked(id)?'<a class="btn-plain" href="shop.html?book='+id+'">Комплект −10%</a>':'')+'<a class="btn-plain" href="pay.html?book='+id+'&amp;mode=gift">Подарить</a></div>';}
 function openBookModal(id){
   const b=getData('books',[]).find(x=>String(x.id)===String(id)); if(!b)return;
   recordCatalogStage(id,'card');
@@ -958,7 +960,7 @@ function openBookModal(id){
       '<button class="btn-plain'+(getLastChapId(b.id)||(!isAdmin&&!isBookUnlocked(b.id)&&freePreviewCount(b.id)>0&&getChapters(b.id).length)?'':' filled')+'" onclick="closeBookModal();_navStack.length=0;openBookDetail('+b.id+')">Все главы</button>'+
       '<button class="btn-plain" onclick="toggleSave('+b.id+');closeBookModal()">'+(saved?'✕ Убрать':'+ Сохранить')+'</button>'+
       (isAdmin?'<button class="btn-plain" onclick="adminEditBookForm('+b.id+');closeBookModal()">✎ Ред.</button>':'')+
-    '</div>';
+    '</div>'+shopBookLinks(b);
   document.getElementById('book-modal').classList.add('active');
 }
 function closeBookModal(){ document.getElementById('book-modal').classList.remove('active'); }
@@ -1164,6 +1166,7 @@ function renderBookHeader(b){
     '<div class="section-tag">Произведение</div><h2>'+esc(b.title)+'</h2>'+
     '<p style="color:var(--muted);font-style:italic">'+esc(b.author)+'</p>'+translatorCredit(b,true)+
     (b.access_enabled?'<p style="color:var(--gold);font-size:0.82rem;margin-top:4px">'+(isAdmin||isBookUnlocked(b.id)?'Полный доступ открыт':(freePreviewCount(b.id)?'Первые '+Math.min(freePreviewCount(b.id),getChapters(b.id).filter(c=>!isScheduled(c)).length)+' гл. бесплатно · далее полный доступ':'🔒 Главы закрыты кодом доступа'))+'</p>':'')+
+    shopBookLinks(b)+
     (!isAdmin&&!isBookUnlocked(b.id)&&freePreviewCount(b.id)>0&&firstLockedChapter(b.id)>=0?'<div style="margin-top:12px">'+previewPurchaseButton(b.id,firstLockedChapter(b.id),b.price?'Открыть все главы · '+Number(b.price).toLocaleString('ru-RU')+' ₽':'Открыть все главы')+'</div>':'')+
     '<div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:10px">'+continueBtn(b.id,'btn-plain filled')+(currentUser?subBtn(b.id):'')+
     (isAdmin?'<button class="btn-plain" onclick="showPage(\'admin\');initAdminPage();switchAdminTab(\'chapters\')">+ Добавить главу</button>':'')+'</div>'+
@@ -1507,6 +1510,22 @@ document.addEventListener('selectionchange',()=>{
  const typo=onNoteEl('typo-btn');if(typo&&typo.style.display==='block'){el.append(onNoteButton('Сообщить об опечатке',()=>{el.hidden=true;onlineNotePending=null;openTypoModal();}));typo.style.display='none';}
 });
 
+// Related works: deterministic catalog matching, never pretend a book has been fully read.
+function renderChapterRecommendations(book,idx,chapters){
+ const el=document.getElementById('chapter-recommendations');if(!el)return;el.hidden=true;el.replaceChildren();if(!book||idx!==chapters.length-1)return;
+ const tokens=b=>new Set(String([b.genre||'',Array.isArray(b.tags)?b.tags.join(','):b.tags||''].join(',')).toLowerCase().split(/[,;|/]+/).map(x=>x.trim()).filter(Boolean));
+ const t=tokens(book),score=b=>{let n=0;if(book.author&&b.author===book.author)n+=4;for(const x of tokens(b))if(t.has(x))n+=2;return n;};
+ const picks=getData('books',[]).filter(b=>String(b.id)!==String(book.id)&&getChapters(b.id).length>0).map(b=>({b,s:score(b)})).filter(x=>x.s>0).sort((a,b)=>b.s-a.s||Number(isBookUnlocked(a.b.id))-Number(isBookUnlocked(b.b.id))||Number(b.b.id)-Number(a.b.id)).slice(0,3);
+ if(!picks.length)return;
+ const h=document.createElement('h3');h.textContent='Что почитать дальше';el.append(h);
+ const p=document.createElement('p');p.textContent='Похожие произведения из каталога';el.append(p);
+ const grid=document.createElement('div');grid.className='shop-rec-grid';
+ for(const {b} of picks){const card=document.createElement('a');card.className='shop-rec-card';card.href=bookUrl(Number(b.id));card.addEventListener('click',e=>{e.preventDefault();openBookDetail(Number(b.id));});const title=document.createElement('strong');title.textContent=b.title;const sub=document.createElement('span');sub.textContent=b.author||'';const info=document.createElement('span');info.className='shop-rec-price';info.textContent=isBookUnlocked(b.id)?'Читать':freePreviewCount(b.id)>0?freePreviewCount(b.id)+' глав бесплатно':Number(b.price)>0?Number(b.price).toLocaleString('ru-RU')+' ₽':'Подробнее';card.append(title,sub,info);grid.append(card);}el.append(grid);el.hidden=false;
+}
+function resumeShopLogin(){
+ if(!currentUser)return false;
+ try{const raw=sessionStorage.getItem('shop-return-v1');if(!raw)return false;const u=new URL(raw,location.origin);if(u.origin!==location.origin||!['/shop.html','/pay.html'].includes(u.pathname)){sessionStorage.removeItem('shop-return-v1');return false;}sessionStorage.removeItem('shop-return-v1');location.assign(u.pathname+u.search+u.hash);return true;}catch(_){return false;}
+}
 // ═══ CHAPTER READER ═══════════════════════════
 async function openChapter(bookId,chapIdx){
   const isAdmin0=currentUser&&currentUser.role==='admin';
@@ -1521,6 +1540,7 @@ async function openChapter(bookId,chapIdx){
 }
 let _chapterRequest=0;
 async function _openChapterInner(bookId,chapIdx){
+  const recommendations=document.getElementById('chapter-recommendations');if(recommendations){recommendations.hidden=true;recommendations.replaceChildren();}
   flushReadPosition();
   onlineNotesReset();
   const request=++_chapterRequest,readerUid=currentUser?.uid||null;
@@ -1637,6 +1657,7 @@ async function _openChapterInner(bookId,chapIdx){
     (previewEnd?'<div style="text-align:right"><p style="color:var(--muted);font-size:0.9rem;margin:0 0 8px">Вы прочитали бесплатный отрывок.</p>'+previewPurchaseButton(bookId,chapIdx+1,'Продолжить чтение →')+(b&&b.price?'<p style="color:var(--muted);font-size:0.85rem;margin:6px 0 0">Полный доступ: '+esc(Number(b.price).toLocaleString('ru-RU'))+' ₽</p>':'')+'</div>':
     (chapIdx<chs.length-1?'<button class="btn-plain filled" onclick="openChapter('+bookId+','+(chapIdx+1)+')">Следующая →</button>':''));
 
+  renderChapterRecommendations(b,chapIdx,chs);
   const key=bookId+'_'+ch.id;
   document.getElementById('chapter-comments').replaceChildren();document.getElementById('chapter-reactions').replaceChildren();
   const chPage=document.getElementById('page-chapter');
@@ -3055,6 +3076,7 @@ onSiteDomReady(()=>{
   renderForumThreads();
   setTimeout(()=>{ _appReady = true; }, 300);
   checkAuthAction();
+  if(new URLSearchParams(location.search).get('shop_login')==='1'){if(!resumeShopLogin())openAuthModal('login');}
   checkPaymentReturn();
   const _doc=new URLSearchParams(location.search).get('doc');
   if(_doc==='privacy'||_doc==='terms') document.getElementById(_doc+'-modal').classList.add('active');

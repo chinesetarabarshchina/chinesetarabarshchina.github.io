@@ -14,7 +14,7 @@ body{margin:0;min-height:100vh;background:var(--bg);color:var(--ink);font-family
  background-image:radial-gradient(ellipse at top,rgba(196,154,42,.14),transparent 60%),radial-gradient(ellipse at bottom right,rgba(139,26,26,.08),transparent 55%)}
 a{color:var(--red)}
 .top{max-width:960px;margin:0 auto;padding:22px 16px;display:flex;justify-content:space-between;align-items:center;gap:12px}
-.brand{font-family:'Playfair Display',serif;color:var(--red);text-decoration:none;font-size:1.15rem;font-weight:700;letter-spacing:.04em;line-height:1.1;text-shadow:1px 1px 0 rgba(196,154,42,.3);display:flex;align-items:center;gap:10px}
+.brand{font-family:'Playfair Display',serif;color:var(--red);text-decoration:none;font-size:clamp(.85rem,3.8vw,1.15rem);font-weight:700;letter-spacing:.04em;line-height:1.1;text-shadow:1px 1px 0 rgba(196,154,42,.3);display:flex;align-items:center;gap:10px;min-width:0}
 .brand img{width:34px;height:34px;border-radius:8px}
 .back{color:var(--muted);text-decoration:none;font-size:.95rem}
 .wrap{max-width:960px;margin:0 auto;padding:8px 16px 48px;display:grid;grid-template-columns:1fr 380px;gap:28px;align-items:start}
@@ -63,7 +63,7 @@ footer a{color:var(--muted)}
 <body>
 <script>try{var t=localStorage.getItem('theme');if(t==='dark')document.body.classList.add('dark')}catch(e){}</script>
 <header class="top">
-  <a class="brand" href="./"><img src="favicon.png" alt="">Китайская тарабарщина</a>
+  <a class="brand" href="./"><img src="favicon.png" alt=""><span>Китайская<br>тарабарщина</span></a>
   <a class="back" href="shop.html">Предложения</a>
 </header>
 

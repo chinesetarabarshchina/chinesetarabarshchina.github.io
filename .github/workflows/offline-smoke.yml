@@ -50,6 +50,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
       - run: |
           node --check site-app.js
+          node tests/access-contract.cjs
           node --check site-boot.js
           node --check offline-store.js
           node --check offline-reader.js

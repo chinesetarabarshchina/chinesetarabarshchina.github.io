@@ -1,0 +1,13 @@
+const fs=require('node:fs'),assert=require('node:assert/strict');
+const site=fs.readFileSync('site-app.js','utf8'),boot=fs.readFileSync('site-boot.js','utf8'),sw=fs.readFileSync('sw.js','utf8'),html=fs.readFileSync('index.html','utf8');
+const columns=site.match(/const CHAPTER_META_COLS='([^']+)'/)[1].split(',');
+assert.deepEqual(columns,['id','book_id','title','order','date','publish_at','created_at']);
+assert.ok(site.includes("'/rest/v1/chapters?select='+CHAPTER_META_COLS"));
+assert.ok(!/rest\/v1\/chapters\?select=[^'"]*\b(?:img|text)\b/.test(site));
+assert.ok(!/\.from\(['"](?:chapters|books)['"]\)\.select\(['"]\*['"]\)/.test(site));
+assert.ok(site.includes("publicChapterMeta")&&site.includes("publicBookMeta"));
+assert.ok(site.includes("dmBackgroundBlocked()")&&site.includes("deniedCredential=credential"));
+const version=boot.match(/const RELEASE='([^']+)'/)[1];assert.ok(html.includes('site-boot.js?v='+version));assert.ok(boot.includes('site-app.js?v='+version));assert.ok(sw.includes("const RELEASE='"+version+"'")&&sw.includes('site-boot.js?v='+version)&&sw.includes('site-app.js?v='+version));
+assert.ok(sw.includes('Promise.allSettled')&&sw.includes('GET_SITE_RELEASE')&&site.includes("updateViaCache:'none'"));
+assert.ok(!sw.includes("'/pay.html'")&&!sw.includes("'/shop.html'"));
+console.log('PASS: public metadata contract, protected field exclusion, version agreement, optional-cache recovery, and denied-chat polling guard');

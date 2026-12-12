@@ -171,6 +171,9 @@ async function sbDelete(table, eqField, eqVal){
   return sbFetch(table+'?'+eqField+'=eq.'+encodeURIComponent(eqVal), {method:'DELETE'});
 }
 
+const CHAPTER_META_COLS='id,book_id,title,order,date,publish_at,created_at';
+function publicChapterMeta(row){const out={};for(const k of CHAPTER_META_COLS.split(','))if(Object.hasOwn(row,k))out[k]=row[k];return out;}
+function publicBookMeta(row){const out={};for(const k of BOOK_COLS.split(','))if(Object.hasOwn(row,k))out[k]=row[k];return out;}
 function getChapters(bookId){
   const chapters=getData('chapters',[]);
   const adm=currentUser&&currentUser.role==='admin';
@@ -194,10 +197,11 @@ function translatorCredit(b,compact=false){
   return nick?'<div class="translator-credit'+(compact?' compact':'')+'"><span>Переводчик:</span> '+esc(nick)+'</div>':'';
 }
 function showLoadError(err){
-  const el=document.getElementById('global-err'); if(!el) return;
-  if(/permission denied for table chapters/i.test(String(err))){el.replaceChildren();const msg=document.createElement('span');msg.textContent='Не удалось обновить оглавление. Возможно, браузер использует старую версию сайта. ';const retry=document.createElement('button');retry.type='button';retry.textContent='Обновить приложение';retry.onclick=async()=>{try{const reg=await navigator.serviceWorker?.getRegistration();await reg?.update();}catch(_){}const url=new URL(location.href);url.searchParams.set('refresh',String(Date.now()));location.replace(url.href);};el.append(msg,retry);el.style.display='block';return;}
-  el.innerHTML='Не удалось обновить часть данных. '+esc(err)+' <button onclick="loadSiteData()" style="margin-left:8px;background:#f5ead6;color:#8b1a1a;border:none;padding:4px 12px;cursor:pointer;font-family:inherit">Повторить</button> <span style="display:block;font-size:.83em;margin-top:5px">Если вы открыли сайт в Telegram, используйте меню ⋮ → «Открыть в браузере». Сохранённые данные могут быть неактуальны.</span>';
-  el.style.display='block';
+  const el=document.getElementById('global-err');if(!el)return;
+  const outdated=/permission denied|42501|PGRST20[245]/i.test(String(err));
+  const msg=document.createElement('span');msg.textContent=outdated?'Не удалось обновить оглавление. Обновите приложение.':'Не удалось обновить часть каталога. Сохранённые данные могут быть неактуальны.';
+  const retry=document.createElement('button');retry.type='button';retry.textContent=outdated?'Обновить приложение':'Повторить';retry.onclick=()=>outdated?window.refreshSiteApp():loadSiteData();
+  el.replaceChildren(msg,retry);el.style.display='flex';
 }
 function hideLoadError(){ const el=document.getElementById('global-err'); if(el) el.style.display='none'; }
 let _firstLoad=true, _routed=false;
@@ -241,8 +245,11 @@ async function loadSiteData(){
       const val = JSON.parse(cached);
       if(val && Array.isArray(val.books) && !getData('books',[]).length){
         // A pre-upgrade cache must not bring obsolete homepage copy back.
-        const {home_quote,home_desc,about_p1,about_p2,about_genres,...catalog}=val;
+        const {home_quote,home_desc,about_p1,about_p2,about_genres}=val;
+        // Never restore protected text, image fields, access codes or old private/account data.
+        const catalog={books:val.books.filter(x=>x&&typeof x==='object').map(publicBookMeta),chapters:Array.isArray(val.chapters)?val.chapters.filter(x=>x&&typeof x==='object').map(publicChapterMeta):[],blog_posts:Array.isArray(val.blog_posts)?val.blog_posts:[]};
         Object.assign(_cache,catalog);
+        try{localStorage.setItem('_siteCache',JSON.stringify({...catalog,copy_version:val.copy_version,home_quote,home_desc,about_p1,about_p2,about_genres}));}catch(_){}
         if(val.copy_version===2)Object.assign(_cache,{home_quote,home_desc,about_p1,about_p2,about_genres});
         renderWorksGrid(); renderBlogPosts(); applyTexts();
         hideLoading();
@@ -251,7 +258,7 @@ async function loadSiteData(){
   } catch(_){ try{localStorage.removeItem('_siteCache');}catch(__){} }
 
   // Всегда грузим свежее из Supabase
-  // ВАЖНО: RLS на таблице chapters должна разрешать SELECT для anon (все могут читать главы)
+  // Public metadata only. Protected text and images are served exclusively through authorized RPCs.
   try {
     const anon = SUPABASE_ANON_KEY;
     // Catalog metadata is public; do not make catalog loading depend on a session token.
@@ -284,7 +291,7 @@ async function loadSiteData(){
     const fetchAllChapters=async()=>{
       const all=[],pageSize=500;
       for(let offset=0;offset<100000;offset+=pageSize){
-        const res=await safeFetch(SUPABASE_URL+'/rest/v1/chapters?select=id,book_id,title,order,date,publish_at,created_at&order=order,id&limit='+pageSize+'&offset='+offset);
+        const res=await safeFetch(SUPABASE_URL+'/rest/v1/chapters?select='+CHAPTER_META_COLS+'&order=order,id&limit='+pageSize+'&offset='+offset);
         if(res.error)return {data:null,error:res.error};
         all.push(...res.data);
         if(res.data.length<pageSize)return {data:all,error:null};
@@ -589,7 +596,7 @@ async function handleAuthChange(event, session){
     // Очищаем поля формы входа
     try{document.getElementById('login-password').value='';document.getElementById('login-msg').innerHTML='';}catch(_){}
     renderWorksGrid(); renderBlogPosts(); renderSaved();
-    loadNotifs(); if(!_chaptersNotifChannel) subscribeChapterNotifs();
+    loadNotifs(); dmUpdateBadge(); if(!_chaptersNotifChannel) subscribeChapterNotifs();
     const fbtn = document.getElementById('forum-new-btn');
     if(fbtn) fbtn.style.display = '';
   } else {
@@ -1178,7 +1185,7 @@ let _installEvt=null;
 const _isStandalone=()=>window.matchMedia('(display-mode: standalone)').matches||navigator.standalone===true;
 function showInstallLinks(on){ document.querySelectorAll('.install-link').forEach(a=>a.style.display=on?'':'none'); }
 if('serviceWorker' in navigator && location.protocol==='https:'){
-  const register=()=>navigator.serviceWorker.register('sw.js').catch(e=>console.warn('sw:',e));
+  const register=()=>navigator.serviceWorker.register('sw.js',{updateViaCache:'none'}).catch(e=>console.warn('sw:',e));
   if(document.readyState==='complete')register();else window.addEventListener('load',register,{once:true});
 }
 window.addEventListener('beforeinstallprompt',e=>{ e.preventDefault(); _installEvt=e; showInstallLinks(true); });
@@ -3608,12 +3615,14 @@ async function reviewTranslatorDraft(d){
 }
 
 /* Private messaging. No message bodies or guest credentials in the catalog cache. */
-const dmState={epoch:0,account:'',thread:null,rows:[],messages:new Map(),listSeq:0,readSeq:0,contactsSeq:0,busy:false,listBusy:false,readBusy:false,older:false,offset:0,admin:false,translator:false,retry:null,guest:null,badgeBusy:false,badgeSeq:0,badgeAccount:null,badgeGuest:null,unread:0,lastBadgeAt:0};
+const dmState={epoch:0,account:'',thread:null,rows:[],messages:new Map(),listSeq:0,readSeq:0,contactsSeq:0,busy:false,listBusy:false,readBusy:false,older:false,offset:0,admin:false,translator:false,retry:null,guest:null,badgeBusy:false,badgeSeq:0,badgeAccount:null,badgeGuest:null,unread:0,lastBadgeAt:0,deniedCredential:null};
 const dmEl=id=>document.getElementById(id);
 function dmNode(tag,text,cls){const node=document.createElement(tag);if(cls)node.className=cls;if(text!=null)node.textContent=String(text);return node;}
 function dmButton(text,fn,cls='btn-plain'){const b=dmNode('button',text,cls);b.type='button';b.onclick=fn;return b;}
 function dmVisible(){return !!dmEl('dm-modal')?.classList.contains('active');}
 function dmIdentity(){return _liveAccessToken?.user?.id||'';}
+function dmCredential(){return _liveAccessToken?.access_token||dmState.guest||null;}
+function dmBackgroundBlocked(){return !!(dmIdentity()&&currentUser?.uid!==dmIdentity())||!!(dmState.deniedCredential&&dmState.deniedCredential===dmCredential());}
 function dmRandomHex(){return Array.from(crypto.getRandomValues(new Uint8Array(32)),b=>b.toString(16).padStart(2,'0')).join('');}
 function dmUuid(){
  if(typeof crypto.randomUUID==='function')return crypto.randomUUID();
@@ -3644,7 +3653,7 @@ function dmError(e){
 }
 function dmValid(epoch,account){return dmVisible()&&epoch===dmState.epoch&&account===dmIdentity();}
 async function dmRpc(action,args={},createGuest=false){
- const account=dmIdentity(),guest=account?null:dmGuestKey(createGuest);
+ const account=dmIdentity(),guest=account?null:dmGuestKey(createGuest),credential=dmCredential();
  if(!account&&!guest)throw new Error('dm_guest_key_required');
  const request=sb.rpc('private_chat',{p_action:action,p_guest:guest,...args});
  const ctrl=typeof AbortController==='function'?new AbortController():null;
@@ -3652,7 +3661,11 @@ async function dmRpc(action,args={},createGuest=false){
  try{
   const result=await Promise.race([ctrl&&typeof request.abortSignal==='function'?request.abortSignal(ctrl.signal):request,new Promise((_,reject)=>{timer=setTimeout(()=>{ctrl?.abort();reject(new Error('timeout'));},12000);})]);
   if(account!==dmIdentity())throw new Error('dm_forbidden');
-  if(result.error)throw new Error(result.error.message||'request failed');
+  if(result.error){
+   if(['unread','list'].includes(action)&&String(result.error.message||'').includes('dm_forbidden')&&credential===dmCredential())dmState.deniedCredential=credential;
+   throw new Error(result.error.message||'request failed');
+  }
+  if(['unread','list'].includes(action)&&credential===dmCredential())dmState.deniedCredential=null;
   return result.data;
  }finally{clearTimeout(timer);}
 }
@@ -3667,7 +3680,7 @@ function dmSetBadge(n){
  renderNotifBadge();
 }
 async function dmUpdateBadge(force=true){
- if(document.hidden||(!dmIdentity()&&!dmGuestKey())||(!force&&(dmState.badgeBusy||Date.now()-dmState.lastBadgeAt<60000)))return;
+ if(document.hidden||(!dmIdentity()&&!dmGuestKey())||dmBackgroundBlocked()||dmState.badgeBusy||(!force&&Date.now()-dmState.lastBadgeAt<60000))return;
  const identity=dmIdentity(),key=dmState.guest,seq=++dmState.badgeSeq;
  dmState.badgeBusy=true;dmState.lastBadgeAt=Date.now();
  const valid=()=>seq===dmState.badgeSeq&&identity===dmIdentity()&&(identity||key===dmState.guest);
@@ -3857,8 +3870,8 @@ function dmForgetGuest(){
 document.addEventListener('keydown',e=>{if(e.key==='Escape'&&dmVisible()){e.stopPropagation();closePrivateChat();}});
 onSiteDomReady(()=>{
  dmState.account=dmIdentity();dmUpdateBadge();
- setInterval(()=>{if(document.hidden)return;if(dmVisible()){if(!dmState.busy){if(dmState.offset<=50)dmLoadList(true);if(dmState.thread)dmRead();}}else dmUpdateBadge(false);},15000);
- document.addEventListener('visibilitychange',()=>{if(!document.hidden){if(dmVisible()){dmLoadList(true);if(dmState.thread)dmRead();}else dmUpdateBadge();}});
+ setInterval(()=>{if(document.hidden||dmBackgroundBlocked())return;if(dmVisible()){if(!dmState.busy){if(dmState.offset<=50)dmLoadList(true);if(dmState.thread)dmRead();}}else dmUpdateBadge(false);},15000);
+ document.addEventListener('visibilitychange',()=>{if(!document.hidden&&!dmBackgroundBlocked()){if(dmVisible()){dmLoadList(true);if(dmState.thread)dmRead();}else dmUpdateBadge();}});
 });
 
 // Offline download never passes an access code or trusts local unlock flags.

@@ -1,9 +1,22 @@
 // Cache static assets only. Never cache requests containing tokens, payments or API responses.
-const CACHE='tarabar-v29-shop';
-const SHELL=['/index.html','/site-boot.js?v=20261212-01','/site-app.js?v=20261212-01','/offline.html','/reader-guide.pdf','/reader-guide-dragon.pdf','/reader-pager.js?v=3','/reader-pager.css?v=2','/reader-controls.css?v=2','/shop-site.css?v=1','/offline-store.js?v=10','/offline-reader.js?v=11','/offline-reader.css?v=10','/vendor/supabase-2.49.4.js','/public-catalog.json','/manifest.webmanifest','/icon-192.png','/icon-512-app.png','/icon-maskable.png'];
+const CACHE='tarabar-v30-safe-update';
+const RELEASE='20261212-02';
+const SHELL=['/index.html','/site-boot.js?v=20261212-02','/site-app.js?v=20261212-02','/offline.html','/reader-guide.pdf','/reader-guide-dragon.pdf','/reader-pager.js?v=3','/reader-pager.css?v=2','/reader-controls.css?v=2','/shop-site.css?v=1','/offline-store.js?v=10','/offline-reader.js?v=11','/offline-reader.css?v=10','/vendor/supabase-2.49.4.js','/public-catalog.json','/manifest.webmanifest','/icon-192.png','/icon-512-app.png','/icon-maskable.png'];
 const STATIC=new Set([...SHELL,'/vendor/mammoth-1.6.0.js','/favicon.png']);
-self.addEventListener('install',e=>e.waitUntil(caches.open(CACHE).then(c=>c.addAll(SHELL.map(p=>new Request(p,{cache:'reload'})))).then(()=>self.skipWaiting())));
-self.addEventListener('activate',e=>e.waitUntil(caches.keys().then(keys=>Promise.all(keys.filter(k=>k.startsWith('tarabar-')&&k!==CACHE).map(k=>caches.delete(k)))).then(()=>self.clients.claim())));
+const OPTIONAL=new Set(['/reader-guide.pdf','/reader-guide-dragon.pdf','/public-catalog.json','/manifest.webmanifest','/icon-192.png','/icon-512-app.png','/icon-maskable.png']);
+self.addEventListener('install',e=>e.waitUntil((async()=>{
+ const c=await caches.open(CACHE);
+ await c.addAll(SHELL.filter(p=>!OPTIONAL.has(p)).map(p=>new Request(p,{cache:'reload'})));
+ // A missing PDF/icon must never prevent an updated reader from taking control.
+ await Promise.allSettled(SHELL.filter(p=>OPTIONAL.has(p)).map(async p=>{const ctrl=new AbortController(),timer=setTimeout(()=>ctrl.abort(),6000);try{const r=await fetch(p,{cache:'reload',signal:ctrl.signal});if(r.ok&&!r.redirected)await c.put(p,r);}finally{clearTimeout(timer);}}));
+ await self.skipWaiting();
+})()));
+self.addEventListener('activate',e=>e.waitUntil((async()=>{
+ const keys=await caches.keys();await Promise.all(keys.filter(k=>k.startsWith('tarabar-')&&k!==CACHE).map(k=>caches.delete(k)));
+ await self.clients.claim();
+ for(const client of await self.clients.matchAll({type:'window',includeUncontrolled:true}))client.postMessage({type:'SITE_RELEASE',release:RELEASE});
+})()));
+self.addEventListener('message',e=>{if(e.data?.type==='GET_SITE_RELEASE')e.source?.postMessage({type:'SITE_RELEASE',release:RELEASE});});
 async function cachedFirst(req,key){
  const c=await caches.open(CACHE),saved=await c.match(key);
  if(saved)return saved;
@@ -32,5 +45,6 @@ self.addEventListener('fetch',e=>{
  }
  const key=url.pathname+url.search;
  if(key==='/public-catalog.json'||key==='/reader-guide.pdf'||key==='/reader-guide-dragon.pdf')e.respondWith(fresh(req,key));
+ else if((url.pathname==='/site-boot.js'||url.pathname==='/site-app.js')&&STATIC.has(key))e.respondWith(fresh(req,key));
  else if(STATIC.has(key))e.respondWith(cachedFirst(req,key));
 });

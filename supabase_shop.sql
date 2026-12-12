@@ -1,7 +1,7 @@
 
 CREATE TABLE security_private.shop_loyalty (
  user_id uuid PRIMARY KEY REFERENCES auth.users(id) ON DELETE CASCADE,
- code text UNIQUE NOT NULL DEFAULT ('NEXT-'||upper(replace(gen_random_uuid()::text,'-',''))::text),
+ code text UNIQUE NOT NULL DEFAULT ('NEXT-'||upper(left(replace(gen_random_uuid()::text,'-',''),24))),
  created_at timestamptz NOT NULL DEFAULT now()
 );
 CREATE TABLE security_private.shop_orders (
@@ -53,7 +53,7 @@ BEGIN RETURN security_private.shop_price(auth.uid(),p_book,p_kind,p_second,p_cod
 REVOKE ALL ON FUNCTION public.shop_quote(integer,text,integer,text) FROM PUBLIC,anon,authenticated;
 GRANT EXECUTE ON FUNCTION public.shop_quote(integer,text,integer,text) TO authenticated;
 CREATE OR REPLACE FUNCTION public.shop_quote_for(p_user uuid,p_book integer,p_kind text,p_second integer,p_code text)
-RETURNS jsonb LANGUAGE sql SET search_path='' AS $f$ SELECT security_private.shop_price(p_user,p_book,p_kind,p_second,p_code) $f$;
+RETURNS jsonb LANGUAGE sql SECURITY DEFINER SET search_path='' AS $f$ SELECT security_private.shop_price(p_user,p_book,p_kind,p_second,p_code) $f$;
 REVOKE ALL ON FUNCTION public.shop_quote_for(uuid,integer,text,integer,text) FROM PUBLIC,anon,authenticated;
 GRANT EXECUTE ON FUNCTION security_private.shop_price(uuid,integer,text,integer,text),public.shop_quote_for(uuid,integer,text,integer,text) TO service_role;
 CREATE OR REPLACE FUNCTION public.shop_register_payment(p_id uuid,p_user uuid,p_book integer,p_kind text,p_second integer,p_code text,p_amount numeric,p_original numeric,p_session uuid)
@@ -117,7 +117,7 @@ REVOKE ALL ON FUNCTION public.shop_claim(uuid) FROM PUBLIC,anon,authenticated;
 GRANT EXECUTE ON FUNCTION public.shop_claim(uuid) TO authenticated;
 -- Keep the existing provider verification and terminal-state semantics for old payments.
 CREATE OR REPLACE FUNCTION public.apply_verified_payment_event(p_id uuid,p_status text,p_amount numeric,p_currency text,p_payload text)
-RETURNS text LANGUAGE plpgsql SET search_path='' AS $f$
+RETURNS text LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $f$
 DECLARE pay public.payments%rowtype;target record;alt uuid;
 BEGIN
  IF coalesce(auth.role(),'')<>'service_role' THEN RAISE EXCEPTION 'forbidden';END IF;

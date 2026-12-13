@@ -7,7 +7,7 @@ assert.ok(!/rest\/v1\/chapters\?select=[^'"]*\b(?:img|text)\b/.test(site));
 assert.ok(!/\.from\(['"](?:chapters|books)['"]\)\.select\(['"]\*['"]\)/.test(site));
 assert.ok(site.includes("publicChapterMeta")&&site.includes("publicBookMeta"));
 assert.ok(site.includes("dmBackgroundBlocked()")&&site.includes("deniedCredential=credential"));
-const version=boot.match(/const RELEASE='([^']+)'/)[1];assert.ok(html.includes('site-boot.js?v='+version));assert.ok(boot.includes('site-app.js?v='+version));assert.ok(sw.includes("const RELEASE='"+version+"'")&&sw.includes('site-boot.js?v='+version)&&sw.includes('site-app.js?v='+version));
+const version=boot.match(/const RELEASE='([^']+)'/)[1];assert.ok(html.includes('site-boot.js?v='+version));assert.ok(boot.includes('site-app.js?v='+version)||/loadSiteDependency\(\s*['"]site-app\.js\?v=['"]\s*\+\s*RELEASE\s*,/.test(boot));assert.ok(sw.includes("const RELEASE='"+version+"'")&&sw.includes('site-boot.js?v='+version)&&sw.includes('site-app.js?v='+version));
 assert.ok(sw.includes('Promise.allSettled')&&sw.includes('GET_SITE_RELEASE')&&site.includes("updateViaCache:'none'"));
 assert.ok(!sw.includes("'/pay.html'")&&!sw.includes("'/shop.html'"));
 console.log('PASS: public metadata contract, protected field exclusion, version agreement, optional-cache recovery, and denied-chat polling guard');

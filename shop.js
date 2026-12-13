@@ -6,6 +6,23 @@ const money=n=>Number(n).toLocaleString('ru-RU',{maximumFractionDigits:2})+' ₽
 const q=new URLSearchParams(location.search),requested=Number(q.get('book')),gift=(location.hash.match(/^#gift=([0-9a-f-]{36})$/i)||[])[1];
 const giftValid=gift&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(gift);
 let books=[],owned=new Set(),user=null,personal=null,epoch=0,claimDone=false;
+const paidBook=q.has('paid')&&!q.has('payfail')?Number(q.get('paid')):0;
+const giftReconcileAttempts=new Map();
+async function reconcileGiftReturn(seq){
+ const uid=user?.id;
+ if(!uid||seq!==epoch||!Number.isSafeInteger(paidBook)||paidBook<=0)return;
+ const now=Date.now(),last=giftReconcileAttempts.get(uid)||0;
+ if(now-last<15000)return;
+ giftReconcileAttempts.set(uid,now);
+ const status=$('return-status');status.hidden=false;status.textContent='Проверяем оплату подарка…';
+ try{
+  const {data,error}=await sb.functions.invoke('platega-webhook',{body:{action:'reconcile',book_id:paidBook}});
+  if(seq!==epoch||user?.id!==uid)return;
+  if(error||!data)throw Error('reconcile unavailable');
+  const results=data.results||{};
+  status.textContent=Number(results.confirmed)>0?'Проверка завершена. Подтверждённые подарки доступны ниже.':Number(data.checked)===0?'Нет ожидающих платежей по этому произведению. Проверьте список подарков ниже.':'Проверка завершена. Если платёж ещё не подтверждён, обновите статус позже. Не оплачивайте повторно.';
+ }catch(_){if(seq===epoch&&user?.id===uid)status.textContent='Не удалось проверить платёж. Если деньги списаны, не платите повторно; обновите статус позже или обратитесь в поддержку.';}
+}
 // A gift link may be opened in an already active tab.
 window.addEventListener('hashchange',()=>{if(location.hash.startsWith('#gift='))location.reload();});
 function node(tag,text){const e=document.createElement(tag);if(text!=null)e.textContent=text;return e;}
@@ -34,7 +51,7 @@ function displayPersonal(data){
 }
 async function refresh(){const seq=++epoch;personal=null;owned=new Set();user=null;$('account').textContent='Проверяем аккаунт…';$('loyalty').textContent='Проверяем скидку…';$('gifts').replaceChildren();$('claim').disabled=true;update();
  try{const r=await sb.auth.getUser();if(seq!==epoch)return;user=r.data?.user||null;$('signin').hidden=!!user;$('account').textContent=user?'Вы вошли в аккаунт':'Вы можете выбрать книги сейчас, для покупки потребуется вход.';
- if(user){const [a,m]=await Promise.all([sb.from('book_access').select('book_id').eq('user_id',user.id),sb.rpc('shop_my')]);if(seq!==epoch)return;if(a.error||m.error)throw new Error('Не удалось проверить библиотеку или предложения. Обновите статус.');owned=new Set((a.data||[]).map(x=>String(x.book_id)));displayPersonal(m.data);}else displayPersonal(null);
+ if(user){await reconcileGiftReturn(seq);if(seq!==epoch||!user)return;const [a,m]=await Promise.all([sb.from('book_access').select('book_id').eq('user_id',user.id),sb.rpc('shop_my')]);if(seq!==epoch)return;if(a.error||m.error)throw new Error('Не удалось проверить библиотеку или предложения. Обновите статус.');owned=new Set((a.data||[]).map(x=>String(x.book_id)));displayPersonal(m.data);}else displayPersonal(null);
  catalog();$('claim').disabled=!user||!giftValid||claimDone;
  }catch(e){if(seq!==epoch)return;$('account').textContent=e.message||'Ошибка подключения';$('loyalty').textContent='Не удалось проверить скидку.';$('gifts').textContent='Повторите попытку.';}
 }

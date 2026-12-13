@@ -68,6 +68,7 @@ function _confirmAsync(msg, cb){
 // ═══ СОСТОЯНИЕ ════════════════════════════════
 const _cache={comments:{},users:{}};
 let currentUser=null, currentBookId=null, currentChapIdx=0;
+let _navAuthState='loading';
 let editingChapterId=null, editingBookId=null, editingBlogId=null;
 const _navStack=[];
 
@@ -523,7 +524,7 @@ async function logout(){
   clearTimeout(_posDbTimer);clearTimeout(_posTimer);_posChapter=null;_replyNotifs=[];_notifs=[];closeAccessModal();
   currentUser=null; _cache['subs']=[]; _cache['rp']={};_cache['access']=[];_cache['access_uid']=null;
   dmAuthChanged('');resetNotifIdentity();
-  renderNav(); showAdminBars(false); renderSaved(); renderWorksGrid();
+  _navAuthState='ready';renderNav(); showAdminBars(false); renderSaved(); renderWorksGrid();
   const fbtn=document.getElementById('forum-new-btn'); if(fbtn)fbtn.style.display='none';
   showPage('main'); showSection('home');
 }
@@ -560,19 +561,19 @@ async function handleAuthChange(event, session){
     if(currentUser?.uid!==u.id){
       clearTimeout(_posDbTimer);clearTimeout(_posTimer);_posChapter=null;_cache['rp']={};_cache['subs']=[];_replyNotifs=[];_notifs=[];closeAccessModal();
       currentUser=null;_cache['access']=[];_cache['access_uid']=null;
-      renderSaved();renderNav();showAdminBars(false);
+      _navAuthState='loading';renderSaved();renderNav();showAdminBars(false);
       if(['chapter','admin','profile','forum-thread'].some(p=>document.getElementById('page-'+p)?.classList.contains('active')))showPageRaw('main');
     }
     let {data:profile,error:profileError} = await sb.from('users').select('*').eq('id', u.id).maybeSingle();
     if(_liveAccessToken?.user?.id!==u.id)return;
-    if(profileError){_alert('Не удалось загрузить профиль. Проверьте подключение и повторите вход.');return;}
+    if(profileError){if(!currentUser){_navAuthState='error';renderNav();} _alert('Не удалось загрузить профиль. Проверьте подключение и повторите вход.');return;}
     // Если профиля нет — создаём (первый вход после регистрации)
     if(!profile){
       const nick = u.user_metadata?.nickname || (u.app_metadata?.provider==='google' ? 'Читатель'+String(u.id).slice(0,4) : u.email.split('@')[0]);
       await sb.from('users').upsert({id:u.id, email:u.email, nickname:nick, role:'user', banned:false});
       const res = await sb.from('users').select('*').eq('id', u.id).maybeSingle();
       if(_liveAccessToken?.user?.id!==u.id)return;
-      if(res.error||!res.data){_alert('Не удалось загрузить профиль. Повторите вход.');return;}
+      if(res.error||!res.data){if(!currentUser){_navAuthState='error';renderNav();} _alert('Не удалось загрузить профиль. Повторите вход.');return;}
       profile = res.data;
     }
     if(profile && profile.banned){ await sb.auth.signOut(); _alert('Ваш аккаунт заблокирован.'); return; }
@@ -587,11 +588,12 @@ async function handleAuthChange(event, session){
     _cache['saved_'+currentUser.uid] = normalizeSaved(profile?.saved);
     _cache['rp'] = normalizeReaderProgress(profile?.read_progress);
     _cache['subs'] = (profile && Array.isArray(profile.subscriptions)) ? profile.subscriptions : [];
+    // Profile and role are verified; navigation must not wait for offline sync.
+    _navAuthState='ready';closeAuthModal();renderNav();showAdminBars(currentUser.role==='admin');
     await loadAccess();
     if(_liveAccessToken?.user?.id!==u.id||currentUser?.uid!==u.id)return;
     await syncOfflineReader(u.id);
     if(_liveAccessToken?.user?.id!==u.id||currentUser?.uid!==u.id)return;
-    closeAuthModal(); renderNav(); showAdminBars(currentUser.role==='admin');
     if(resumeShopLogin())return;
     // Очищаем поля формы входа
     try{document.getElementById('login-password').value='';document.getElementById('login-msg').innerHTML='';}catch(_){}
@@ -604,7 +606,7 @@ async function handleAuthChange(event, session){
     resetAdminMfaSetup();
     if(['chapter','admin','profile','forum-thread'].some(p=>document.getElementById('page-'+p)?.classList.contains('active')))showPageRaw('main');
     clearTimeout(_posDbTimer);clearTimeout(_posTimer);_posChapter=null;_cache['rp']={};_cache['subs']=[];_replyNotifs=[];_notifs=[];closeAccessModal();
-    currentUser=null; _cache['access']=[];_cache['access_uid']=null;renderNav(); showAdminBars(false);
+    currentUser=null; _cache['access']=[];_cache['access_uid']=null;_navAuthState='ready';renderNav(); showAdminBars(false);
     renderWorksGrid(); renderBlogPosts(); renderSaved();
     const fbtn = document.getElementById('forum-new-btn');
     if(fbtn) fbtn.style.display = 'none';
@@ -1862,6 +1864,7 @@ function showSection(sec){
 function renderNav(){
   const area=document.getElementById('nav-auth-area');
   const mob=document.getElementById('nav-auth-mobile');
+  if(!area)return;
   const cur=THEMES.find(t=>t.id===_currentTheme)||THEMES[0];
   const ddOptions=THEMES.map(t=>
     '<button class="theme-option'+(t.id===_currentTheme?' active':'')+'" onclick="setTheme(\''+t.id+'\')">'+
@@ -1877,7 +1880,12 @@ function renderNav(){
   '</div>';
   const bell='<button type="button" class="btn-auth nav-icon-btn" onclick="closeBurger();openNotifModal()" title="Уведомления" aria-label="Уведомления"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4"/></svg><span data-notif-badge class="nav-notif-count" style="display:none"></span></button>';
   let h='',hm='';
-  if(!currentUser){
+  if(!currentUser&&_navAuthState!=='ready'){
+    const pending=_navAuthState==='error'
+      ? '<button type="button" class="btn-auth" onclick="location.reload()" title="Не удалось проверить аккаунт">Повторить вход</button>'
+      : '<span class="nav-auth-pending" role="status">Проверяем аккаунт…</span>';
+    h=tb+pending;hm=tbm+pending;
+  } else if(!currentUser){
     h=tb+bell+'<button class="btn-auth" onclick="openAuthModal(\'login\')">Войти</button>'+
       '<button class="btn-auth primary" onclick="openAuthModal(\'register\')">Регистрация</button>';
     hm=tbm+bell+'<button class="btn-auth" onclick="openAuthModal(\'login\');closeBurger()">Войти</button>'+
@@ -1892,7 +1900,9 @@ function renderNav(){
       '<span class="user-chip-name">'+esc(currentUser.nickname||currentUser.email)+'</span></button>';
     h=tb+adm+bell+stats+chip; hm=tbm+adm+bell+stats+chip;
   }
-  area.innerHTML=h; if(mob)mob.innerHTML=hm;
+  // Do not replace identical navigation (and its focus/menu state) twice.
+  if(area._navMarkup!==h){area.innerHTML=h;area._navMarkup=h;}
+  if(mob&&mob._navMarkup!==hm){mob.innerHTML=hm;mob._navMarkup=hm;}
   renderNotifBadge();
 }
 
@@ -3137,6 +3147,7 @@ onSiteDomReady(()=>{
   try{history.scrollRestoration='manual';history.replaceState({page:'main'},'');}catch(_){}
   loadSiteData();
   renderNav();
+  setTimeout(()=>{if(!currentUser&&_navAuthState==='loading'){_navAuthState='error';renderNav();}},10000);
   renderForumThreads();
   setTimeout(()=>{ _appReady = true; }, 300);
   checkAuthAction();

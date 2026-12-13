@@ -19,7 +19,7 @@
       document.head.appendChild(script);
     });
   };
-  const RELEASE='20261212-08';
+  const RELEASE='20261213-02';
   let refreshing=false,lastUpdateCheck=0;
   window.refreshSiteApp=async function(){
     if(refreshing)return;refreshing=true;
@@ -31,9 +31,13 @@
     const sw=navigator.serviceWorker;
     function askRelease(){try{sw.controller?.postMessage({type:'GET_SITE_RELEASE'});}catch(_){}}
     function updateNotice(event){
-      const data=event.data;if(data?.type!=='SITE_RELEASE'||typeof data.release!=='string'||data.release===RELEASE||!/^\d{8}-\d+$/.test(data.release)||data.release<RELEASE)return;
+      const data=event.data;if(data?.type!=='SITE_RELEASE'||typeof data.release!=='string'||!/^\d{8}-\d+$/.test(data.release))return;
+      if(event.source&&sw.controller&&event.source!==sw.controller)return;
       const notice=document.getElementById('site-update-notice'),button=document.getElementById('site-update-btn');if(!notice||!button)return;
-      notice.hidden=false;notice.style.display='flex';button.onclick=window.refreshSiteApp;
+      const releaseNumber=v=>{const [day,build]=v.split('-').map(Number);return day*100000+build;};
+      const newer=releaseNumber(data.release)>releaseNumber(RELEASE);
+      notice.hidden=!newer;notice.style.display=newer?'flex':'none';
+      if(newer)button.onclick=window.refreshSiteApp;
     }
     async function checkForUpdate(){if(navigator.onLine===false||Date.now()-lastUpdateCheck<60000)return;lastUpdateCheck=Date.now();try{const reg=await sw.getRegistration();if(reg)await reg.update();}catch(_){}askRelease();}
     sw.addEventListener('message',updateNotice);
@@ -100,7 +104,7 @@
         window.loadSiteDependency('https://telegram.org/js/telegram-web-app.js',()=>window.Telegram?.WebApp,3500).catch(()=>{});
       }
       await window.loadSiteDependency('vendor/supabase-2.49.4.js',()=>window.supabase?.createClient,9000);
-      await window.loadSiteDependency('site-app.js?v=20261213-01',()=>window.__siteAppReady===true,10000);
+      await window.loadSiteDependency('site-app.js?v='+RELEASE,()=>window.__siteAppReady===true,10000);
     }catch(e){console.warn('Site startup failed:',e?.message);await fallback();}
   }
   if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',start,{once:true});else start();

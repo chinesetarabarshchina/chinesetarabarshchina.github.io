@@ -1097,20 +1097,33 @@ async function buyBook(method){
   try{ sessionStorage.setItem('_payBook',String(pa.bookId)); }catch(_){}
   try{const u=new URL(data.redirect);if(u.protocol!=='https:'||u.username||u.password)throw new Error('unsafe redirect');location.assign(u.href);}catch(_){showMsg(msg,'Некорректная ссылка оплаты.','error');}
 }
+async function reconcileMyPayment(bookId){
+  if(!currentUser||!Number.isSafeInteger(bookId)||bookId<=0)return null;
+  try{
+    const {data,error}=await sb.functions.invoke('platega-webhook',{body:{action:'reconcile',book_id:bookId}});
+    return error?null:data;
+  }catch(_){return null;}
+}
 async function checkPaymentReturn(){
   const q=new URLSearchParams(location.search);
   const id=q.get('paid'), fail=q.get('payfail');
   if(!id&&!fail) return;
   try{history.replaceState({},'',location.pathname);}catch(_){}
   if(fail){ _alert('Оплата не прошла. Попробуйте ещё раз.'); return; }
-  // ждём вебхук от Platega (обычно несколько секунд)
+  const bookId=Number(id);if(!Number.isSafeInteger(bookId)||bookId<=0)return;
+  // Verify a pending payment on the server even if the callback never arrived.
+  let checkedUid=null;
   for(let i=0;i<20;i++){
     if(!currentUser){ await new Promise(r=>setTimeout(r,1000)); continue; }
+    const uid=currentUser.uid;
+    if(checkedUid!==uid){checkedUid=uid;await reconcileMyPayment(bookId);}
+    if(currentUser?.uid!==uid)return;
     const refreshed=await loadAccess();
+    if(currentUser?.uid!==uid)return;
     if(refreshed&&(_cache['access']||[]).some(x=>String(x)===String(id))){ _alert('Доступ к произведению открыт!'); renderWorksGrid(); _navStack.length=0; openBookDetail(Number(id)); return; }
     await new Promise(r=>setTimeout(r,3000));
   }
-  _alert('Платёж ещё обрабатывается. Доступ откроется автоматически — обновите страницу через пару минут.');
+  _alert('Подтверждение платежа пока не получено. Если деньги списаны, не платите повторно: обратитесь к администрации.');
 }
 function requireBookAccess(bookId, action){
   recordCatalogStage(bookId,'checkout');
@@ -3566,6 +3579,20 @@ async function viewRevision(r){
  }catch(e){el.replaceChildren(extText('p',e.message));}
 }
 let _salesRequest=0;
+async function reconcilePendingSales(){
+ const btn=extEl('reconcile-sales-btn'),msg=extEl('reconcile-sales-msg'),uid=currentUser?.uid;
+ if(!uid||currentUser.role!=='admin'||!btn||btn.disabled)return;
+ btn.disabled=true;msg.textContent='Проверяем ожидающие платежи напрямую в Platega…';
+ try{
+  const {data,error}=await sb.functions.invoke('platega-webhook',{body:{action:'reconcile',scope:'admin'}});
+  if(currentUser?.uid!==uid)return;
+  if(error||!data)throw Error('Сверка недоступна. Проверьте двухфакторную авторизацию и повторите позже.');
+  const r=data.results||{},labels={confirmed:'Подтверждено',resolved_other:'Прочие завершённые статусы',pending:'Ожидают оплаты',amount_or_currency_mismatch:'Расхождение суммы или валюты',payload_mismatch:'Расхождение данных заказа',provider_unavailable:'API Platega недоступен',database_error:'Ошибка базы',temporary_failure:'Временная ошибка',transaction_mismatch:'Расхождение идентификатора',merchant_mismatch:'Расхождение магазина',unsupported_status:'Неизвестный статус',verification_mismatch:'Проверка отклонена',ignored_terminal:'Итоговый статус сохранён',ignored_stale:'Устаревший статус пропущен'};
+  msg.textContent='Проверено: '+Number(data.checked||0)+'. '+Object.entries(r).map(([k,v])=>(labels[k]||'Другая причина')+': '+Number(v)).join(' · ');
+  await loadAccess();await renderSalesOverview();
+ }catch(e){if(currentUser?.uid===uid)msg.textContent=e.message||'Не удалось проверить платежи.';}
+ finally{btn.disabled=false;}
+}
 async function renderSalesOverview(){
  const el=extEl('sales-results');if(!el)return;const gen=++_salesRequest;el.replaceChildren(extText('p','Загрузка…'));
  try{

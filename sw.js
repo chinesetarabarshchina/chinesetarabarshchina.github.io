@@ -1,7 +1,7 @@
 // Cache static assets only. Never cache requests containing tokens, payments or API responses.
-const CACHE='tarabar-v39-genre-only';
-const RELEASE='20261213-03';
-const SHELL=['/index.html','/site-boot.js?v=20261213-03','/site-app.js?v=20261213-03','/offline.html','/reader-guide.pdf','/reader-guide-dragon.pdf','/reader-pager.js?v=3','/reader-pager.css?v=2','/reader-controls.css?v=2','/shop-site.css?v=1','/offline-store.js?v=10','/offline-reader.js?v=11','/offline-reader.css?v=10','/vendor/supabase-2.49.4.js','/public-catalog.json','/manifest.webmanifest','/icon-192.png','/icon-512-app.png','/icon-maskable.png'];
+const CACHE='tarabar-v40-genre-only';
+const RELEASE='20261215-01';
+const SHELL=['/index.html','/site-boot.js?v=20261215-01','/site-app.js?v=20261215-01','/offline.html','/reader-guide.pdf','/reader-guide-dragon.pdf','/reader-pager.js?v=3','/reader-pager.css?v=2','/reader-controls.css?v=2','/shop-site.css?v=1','/offline-store.js?v=10','/offline-reader.js?v=11','/offline-reader.css?v=10','/vendor/supabase-2.49.4.js','/public-catalog.json','/manifest.webmanifest','/icon-192.png','/icon-512-app.png','/icon-maskable.png'];
 const STATIC=new Set([...SHELL,'/vendor/mammoth-1.6.0.js','/favicon.png']);
 const OPTIONAL=new Set(['/reader-guide.pdf','/reader-guide-dragon.pdf','/public-catalog.json','/manifest.webmanifest','/icon-192.png','/icon-512-app.png','/icon-maskable.png']);
 self.addEventListener('install',e=>e.waitUntil((async()=>{

@@ -1137,7 +1137,7 @@ function requireBookAccess(bookId, action){
   if(buy){
     buy.innerHTML=(b&&b.price)?'<a class="buy-banner" href="pay.html?book='+encodeURIComponent(b.id)+'">'+
       '<span class="bb-l"><span class="bb-tag">Полный доступ навсегда</span><span class="bb-t">Открыть все главы</span><span class="bb-s">Разовая оплата по СБП · доступ сразу</span></span>'+
-      '<span class="bb-r"><span class="bb-p">'+esc(Number(b.price).toLocaleString('ru-RU'))+' ₽</span><span class="bb-b">Купить →</span></span></a>'+
+      '<span class="bb-r"><span class="bb-p">'+esc(Number(b.price).toLocaleString('ru-RU'))+' ₽</span><span class="bb-b"><span>Купить</span><span aria-hidden="true">→</span></span></span></a>'+
       '<div class="bb-or"><span>или введите код</span></div>':'';
   }
   const modal=document.getElementById('access-modal');

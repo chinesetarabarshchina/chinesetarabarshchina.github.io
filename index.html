@@ -675,17 +675,19 @@
   #access-modal .bb-tag{font-size:.7rem;line-height:1.25;letter-spacing:.08em}
   #access-modal .bb-t{font-size:1.18rem;line-height:1.25}
   #access-modal .bb-s{font-size:.85rem;line-height:1.35}
-  #access-modal .bb-r{display:grid;grid-template-columns:minmax(0,1fr);align-content:center;justify-items:stretch;gap:6px;min-width:0}
-  #access-modal .bb-p{display:block;text-align:center;white-space:nowrap;line-height:1.2;font-family:system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;font-variant-numeric:lining-nums tabular-nums;font-feature-settings:"lnum" 1,"tnum" 1;font-size:clamp(1.05rem,4.4vw,1.4rem);font-weight:650;letter-spacing:0;color:var(--ink)}
-  #access-modal .bb-b{display:flex;align-items:center;justify-content:center;min-height:44px;padding:8px 10px;border-radius:20px;white-space:nowrap;font-size:.95rem;line-height:1.2;color:var(--parchment)}
+  #access-modal .bb-r{display:grid;grid-template-columns:minmax(88px,1fr);align-content:center;justify-items:stretch;gap:6px;min-width:0;text-align:center}
+  #access-modal .bb-p{display:flex;align-items:center;justify-content:center;text-align:center;width:100%;margin:0;padding:0;white-space:nowrap;line-height:1.2;font-family:system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;font-variant-numeric:lining-nums tabular-nums;font-feature-settings:"lnum" 1,"tnum" 1;font-size:clamp(1.05rem,4.4vw,1.4rem);font-weight:650;letter-spacing:0;color:var(--ink)}
+  #access-modal .bb-b{display:grid;grid-template-columns:12px auto 12px;align-items:center;justify-content:center;gap:4px;width:100%;min-height:44px;margin:0;padding:8px 5px;border-radius:20px;white-space:nowrap;font-size:.95rem;line-height:1.2;text-align:center;color:var(--parchment)}
+  #access-modal .bb-b::before{content:'';width:12px}
+  #access-modal .bb-b>span:last-child{width:12px;text-align:center}
   #access-modal .bb-or{margin:0 0 12px;line-height:1.25}
   #access-modal .access-code-help{margin:0 0 14px;font-size:.95rem;line-height:1.45;color:var(--muted)}
   #access-modal .form-group{margin:0 0 10px}
   #access-modal .form-group label{margin-bottom:6px}
-  #access-modal #access-code-input{display:block;width:100%;min-width:0;min-height:46px;font-size:1rem}
-  #access-modal .access-submit{display:block;width:100%;min-height:46px;padding:10px 12px;line-height:1.25;text-align:center}
+  #access-modal #access-code-input{appearance:none;-webkit-appearance:none;display:block;box-sizing:border-box;width:100%;min-width:0;max-width:100%;height:46px;min-height:46px;margin:0;padding:0 12px;border-radius:0;font-size:1rem;line-height:normal;resize:none}
+  #access-modal .access-submit{appearance:none;-webkit-appearance:none;display:grid;place-items:center;box-sizing:border-box;width:100%;min-width:0;max-width:100%;height:46px;min-height:46px;margin:0;padding:0 12px;border-radius:0;line-height:1.25;text-align:center}
   #access-modal #access-msg:empty{display:none}
-  @media(max-width:375px){#access-modal .modal-box{padding:16px}#access-modal .buy-banner{gap:9px;padding:13px 10px 13px 13px}#access-modal .bb-tag{letter-spacing:.03em}#access-modal .bb-t{font-size:1.08rem}#access-modal .bb-p{font-size:1.05rem}#access-modal .bb-b{padding:8px 7px}}
+  @media(max-width:375px){#access-modal .modal-box{padding:16px}#access-modal .buy-banner{gap:9px;padding:13px 10px 13px 13px}#access-modal .bb-tag{letter-spacing:.03em}#access-modal .bb-t{font-size:1.08rem}#access-modal .bb-p{font-size:1.05rem}#access-modal .bb-b{padding:8px 4px;gap:3px}}
   #access-modal .access-code-help p{margin:0 0 10px}
   #access-modal .access-code-help strong{color:var(--ink)}
   #access-modal .access-code-help .tg-action-row{margin:0 0 12px;gap:8px}
@@ -1113,10 +1115,10 @@
   .community-card{display:grid;grid-template-columns:64px minmax(0,1fr);align-items:start;gap:14px;padding:16px;border:1px solid var(--divider);border-radius:8px;background:var(--card-bg);text-decoration:none;color:var(--ink);min-width:0;transition:border-color .2s,background .2s}
   .community-card:hover,.community-card:focus-visible{border-color:var(--gold)}
   .community-avatar{width:64px;height:64px;display:block;object-fit:cover;border-radius:50%;border:1px solid var(--gold);box-sizing:border-box}
-  .community-copy{display:grid;grid-template-rows:auto 1fr auto;gap:7px;min-width:0;height:100%}
+  .community-copy{display:grid;grid-template-rows:auto 1fr;gap:7px;min-width:0;height:100%}
   .community-copy h3{font-family:'Playfair Display',serif;color:var(--ink);font-size:1.12rem;line-height:1.25;margin:0;overflow-wrap:anywhere}
   .community-copy p{font-size:.9rem;line-height:1.45;color:var(--muted);margin:0}
-  .community-link{display:inline-grid;grid-template-columns:1em auto 1em;align-items:center;justify-items:center;justify-self:center;gap:4px;text-align:center;white-space:nowrap;font-size:.9rem;font-weight:600;line-height:1.3;color:var(--red);margin-top:4px}
+  .community-link{grid-column:1/-1;display:grid;grid-template-columns:1em auto 1em;align-items:center;justify-content:center;justify-items:center;justify-self:stretch;gap:5px;text-align:center;white-space:nowrap;font-size:.9rem;font-weight:600;line-height:1.3;color:var(--red);margin:0;min-height:28px}
   @media(max-width:640px){.community-grid{grid-template-columns:minmax(0,1fr);gap:10px}.community-card{grid-template-columns:56px minmax(0,1fr);gap:12px;padding:14px}.community-avatar{width:56px;height:56px}.community-copy h3{font-size:1.06rem}}
 
   /* ══ DARK THEME TOGGLE ══ */
@@ -1728,11 +1730,11 @@ nav{flex-wrap:wrap}
     <div class="community-grid">
       <a class="community-card" href="https://t.me/Oscalesandink" target="_blank" rel="noopener noreferrer">
         <img class="community-avatar" width="64" height="64" alt="" src="data:image/webp;base64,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">
-        <div class="community-copy"><h3>Чешуя и чернила</h3><p>Отзывы, рекомендации и подборки новелл и маньхуа. Обсуждаем любимые истории, персонажей и сюжеты.</p><span class="community-link"><span aria-hidden="true">→</span><span>Перейти в канал</span><span aria-hidden="true">←</span></span></div>
+        <div class="community-copy"><h3>Чешуя и чернила</h3><p>Отзывы, рекомендации и подборки новелл и маньхуа. Обсуждаем любимые истории, персонажей и сюжеты.</p></div><span class="community-link"><span aria-hidden="true">→</span><span>Перейти в канал</span><span aria-hidden="true">←</span></span>
       </a>
       <a class="community-card" href="https://t.me/dragonsmalltalk" target="_blank" rel="noopener noreferrer">
         <img class="community-avatar" width="64" height="64" alt="" src="data:image/webp;base64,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">
-        <div class="community-copy"><h3>Драконья болтовня</h3><p>Свободное общение, мемы, анонимные вопросы и разговоры обо всём, что интересно нашей драконьей компании.</p><span class="community-link"><span aria-hidden="true">→</span><span>Перейти в канал</span><span aria-hidden="true">←</span></span></div>
+        <div class="community-copy"><h3>Драконья болтовня</h3><p>Свободное общение, мемы, анонимные вопросы и разговоры обо всём, что интересно нашей драконьей компании.</p></div><span class="community-link"><span aria-hidden="true">→</span><span>Перейти в канал</span><span aria-hidden="true">←</span></span>
       </a>
     </div>
   </section>
@@ -2263,7 +2265,7 @@ nav{flex-wrap:wrap}
 
 <!-- Supabase SDK -->
 <link rel="stylesheet" href="reader-pager.css?v=2"><link rel="stylesheet" href="reader-controls.css?v=2"><link rel="stylesheet" href="shop-site.css?v=1"><script src="reader-pager.js?v=3" defer></script><script src="offline-store.js?v=10" defer></script>
-<script src="site-boot.js?v=20261215-07" defer></script>
+<script src="site-boot.js?v=20261215-08" defer></script>
 
 <!-- ══════════════ TYPO MODAL ══════════════ -->
 <div class="modal-overlay" id="typo-modal" onclick="if(event.target===this)closeTypoModal()">

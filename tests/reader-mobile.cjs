@@ -126,6 +126,24 @@ async function onlineControls(browser,label,origin){
    assert.ok(await page.locator('#page-profile').evaluate(e=>e.scrollWidth<=innerWidth+1),'profile horizontal overflow');
  }
  console.log('PASS: '+label+' legacy progress and malformed saved data; six section layouts and profile at six mobile/desktop widths');
+ // Purchase dialog geometry: identical subscription columns and aligned price, no actual payment.
+ for(const width of [320,360,375,390,768,1440]){
+   await page.setViewportSize({width,height:812});
+   for(const dark of [false,true]){
+    for(const price of [99,263,1234.56,9999]){
+     await page.evaluate(({price,dark})=>{document.body.classList.toggle('dark',dark);_cache.books=[{id:991,title:'Тестовая новелла',price,access_enabled:true}];requireBookAccess(991,()=>{});},{price,dark});
+     const g=await page.locator('#access-modal .modal-box').evaluate(box=>{
+      const rect=e=>{const r=e.getBoundingClientRect();return {left:r.left,right:r.right,top:r.top,bottom:r.bottom,width:r.width,height:r.height,cx:r.left+r.width/2,cy:r.top+r.height/2};};
+      const price=box.querySelector('.bb-p'),buy=box.querySelector('.bb-b'),a=[...box.querySelectorAll('.tg-action-row>a')],icons=a.map(e=>rect(e.querySelector('.svc-ico'))),buttons=a.map(rect),p=rect(price),b=rect(buy),outer=rect(box),input=rect(box.querySelector('#access-code-input')),submit=rect(box.querySelector('.access-submit'));
+      return {fit:box.scrollWidth<=box.clientWidth+1&&[p,b,input,submit,...buttons].every(r=>r.left>=outer.left-1&&r.right<=outer.right+1),priceFit:price.scrollWidth<=price.clientWidth+1,priceText:price.textContent,priceSingle:getComputedStyle(price).whiteSpace==='nowrap',aligned:Math.abs(p.cy-b.cy)<1||p.bottom<=b.top+1,buttonsEqual:Math.abs(buttons[0].width-buttons[1].width)<1&&Math.abs(buttons[0].height-buttons[1].height)<1,iconsCentered:icons.every((r,i)=>Math.abs(r.cx-buttons[i].cx)<1&&Math.abs(r.width-r.height)<1)&&Math.abs(icons[0].top-icons[1].top)<1,formAligned:Math.abs(input.left-submit.left)<1&&Math.abs(input.right-submit.right)<1&&input.height>=44&&submit.height>=44,buyTap:b.height>=44,correctLink:box.querySelector('.btn-stars').getAttribute('href')==='https://t.me/+aiqhiGzleiY0NDQy'};
+     });
+     assert.ok(g.fit&&g.priceFit&&g.priceSingle&&g.aligned&&g.buttonsEqual&&g.iconsCentered&&g.formAligned&&g.buyTap&&g.correctLink&&g.priceText===price.toLocaleString('ru-RU')+' ₽',JSON.stringify({width,dark,price,g}));
+     await page.evaluate(()=>closeAccessModal());
+    }
+   }
+ }
+ await page.evaluate(()=>document.body.classList.remove('dark'));
+ console.log('PASS: '+label+' access dialog 48 price/theme/viewport combinations; alignment, no clipping, links and touch sizes');
  await ctx.close();console.log('PASS: '+label+' online settings at 320/375/390px, dark/light controls, guest login prompt and account note create/edit/delete');
 }
 

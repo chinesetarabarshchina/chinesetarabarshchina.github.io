@@ -1140,8 +1140,10 @@ function requireBookAccess(bookId, action){
       '<span class="bb-r"><span class="bb-p">'+esc(Number(b.price).toLocaleString('ru-RU'))+' ₽</span><span class="bb-b">Купить →</span></span></a>'+
       '<div class="bb-or"><span>или введите код</span></div>':'';
   }
-  document.getElementById('access-modal').classList.add('active');
-  setTimeout(()=>{const i=document.getElementById('access-code-input'); if(i)i.focus();},50);
+  const modal=document.getElementById('access-modal');
+  modal.classList.add('active');
+  const box=modal.querySelector('.modal-box');
+  if(box){box.scrollTop=0;box.focus({preventScroll:true});}
 }
 function closeAccessModal(){
   document.getElementById('access-modal').classList.remove('active');

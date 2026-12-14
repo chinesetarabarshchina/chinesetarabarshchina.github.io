@@ -19,7 +19,7 @@
       document.head.appendChild(script);
     });
   };
-  const RELEASE='20261215-09';
+  const RELEASE='20261215-10';
   let refreshing=false,lastUpdateCheck=0;
   window.refreshSiteApp=async function(){
     if(refreshing)return;refreshing=true;

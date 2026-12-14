@@ -559,6 +559,7 @@ async function handleAuthChange(event, session){
 
     const u = session.user;
     if(currentUser?.uid!==u.id){
+      resetProfilePasswordForm();
       clearTimeout(_posDbTimer);clearTimeout(_posTimer);_posChapter=null;_cache['rp']={};_cache['subs']=[];_replyNotifs=[];_notifs=[];closeAccessModal();
       currentUser=null;_cache['access']=[];_cache['access_uid']=null;
       _navAuthState='loading';renderSaved();renderNav();showAdminBars(false);
@@ -603,7 +604,7 @@ async function handleAuthChange(event, session){
     if(fbtn) fbtn.style.display = '';
   } else {
     if(_liveAccessToken?.user?.id)return;
-    resetAdminMfaSetup();
+    resetProfilePasswordForm();resetAdminMfaSetup();
     if(['chapter','admin','profile','forum-thread'].some(p=>document.getElementById('page-'+p)?.classList.contains('active')))showPageRaw('main');
     clearTimeout(_posDbTimer);clearTimeout(_posTimer);_posChapter=null;_cache['rp']={};_cache['subs']=[];_replyNotifs=[];_notifs=[];closeAccessModal();
     currentUser=null; _cache['access']=[];_cache['access_uid']=null;_navAuthState='ready';renderNav(); showAdminBars(false);
@@ -709,7 +710,7 @@ function renderProfile(){
   if(!currentUser){showPage('main');return;}
   document.getElementById('profile-email').value=currentUser.email;
   document.getElementById('profile-nickname').value=currentUser.nickname||'';
-  document.getElementById('profile-password').value='';
+  resetProfilePasswordForm();
   const big=document.getElementById('profile-avatar-big');
   big.innerHTML=safeImg(currentUser.avatar)?'<img src="'+safeImg(currentUser.avatar)+'">':esc((currentUser.nickname||currentUser.email||'?')[0].toUpperCase());
   renderAdminMfa();
@@ -785,41 +786,104 @@ async function enrollAdminMfa(){
   }catch(e){showMsg(msg,'Не удалось подключить защиту: '+(e.message||'ошибка'),'error');}
   finally{btn.disabled=false;}
 }
+function normalizeMfaCode(value){return String(value||'').replace(/\s/g,'');}
+function mfaErrorText(error){
+  const c=String(error?.code||'').toLowerCase(),m=String(error?.message||'').toLowerCase();
+  if(c.includes('rate_limit')||error?.status===429)return 'Слишком много попыток. Повторите позже.';
+  if(c.includes('challenge_expired')||c.includes('otp_expired')||m.includes('expired'))return 'Срок проверки истёк. Введите новый код из приложения.';
+  if(c.includes('verification_failed')||c.includes('invalid_totp')||m.includes('invalid code')||m.includes('invalid totp')||m.includes('verification failed'))return 'Код не принят. Выберите запись этого аккаунта, включите автоматические дату и время и введите свежий код.';
+  if(c.includes('factor_not_found')||m.includes('factor not found'))return 'Не удалось найти подключённый аутентификатор. Откройте профиль заново.';
+  if(c.includes('aal2')||m.includes('aal2'))return 'Сначала подтвердите вход кодом из приложения-аутентификатора.';
+  return 'Не удалось подтвердить двухфакторный вход. Проверьте подключение и повторите попытку.';
+}
+function ownProfileSession(uid){return currentUser?.uid===uid&&_liveAccessToken?.user?.id===uid;}
+async function verifyProfileFactor(uid,factorId,code){
+  if(!ownProfileSession(uid))throw new Error('session changed');
+  const {error}=await sb.auth.mfa.challengeAndVerify({factorId,code});
+  if(error)throw error;
+  if(!ownProfileSession(uid))throw new Error('session changed');
+  const {data,error:levelError}=await sb.auth.mfa.getAuthenticatorAssuranceLevel();
+  if(levelError)throw levelError;
+  if(data?.currentLevel!=='aal2')throw {code:'aal2_required'};
+}
 async function verifyAdminMfa(){
   if(!currentUser||currentUser.role!=='admin'||!_adminMfaFactor)return;
   const btn=document.getElementById('admin-mfa-confirm'),msg=document.getElementById('admin-mfa-msg');
-  const code=document.getElementById('admin-mfa-code').value.trim();
+  const code=normalizeMfaCode(document.getElementById('admin-mfa-code').value),uid=currentUser.uid,factorId=_adminMfaFactor;
   if(!/^\d{6}$/.test(code)){showMsg(msg,'Введите шесть цифр.','error');return;}
   btn.disabled=true;
   try{
-    const {error}=await sb.auth.mfa.challengeAndVerify({factorId:_adminMfaFactor,code});
-    if(error)throw error;
+    await verifyProfileFactor(uid,factorId,code);
+    if(!ownProfileSession(uid))return;
     resetAdminMfaSetup();
     await renderAdminMfa();
     showMsg(msg,'Двухфакторный вход подтверждён. Можно открыть админку.','success');
     renderNav();renderWorksGrid();
-  }catch(e){showMsg(msg,'Код не принят. Проверьте код и время на устройстве.','error');}
+  }catch(e){if(ownProfileSession(uid)){document.getElementById('admin-mfa-code').value='';showMsg(msg,mfaErrorText(e),'error');}}
   finally{btn.disabled=false;}
 }
+let _profilePasswordEpoch=0,_profilePasswordBusy=false,_profileSaveBusy=false;
+function resetProfilePasswordForm(){
+  _profilePasswordEpoch++;
+  const panel=document.getElementById('profile-password-panel'),pass=document.getElementById('profile-password'),code=document.getElementById('profile-password-code'),mfa=document.getElementById('profile-password-mfa'),toggle=document.getElementById('profile-password-toggle'),msg=document.getElementById('profile-password-msg');
+  if(panel)panel.hidden=true;
+  if(pass){pass.value='';pass.disabled=true;}
+  if(code){code.value='';code.disabled=true;}
+  if(mfa)mfa.hidden=true;
+  if(toggle)toggle.setAttribute('aria-expanded','false');
+  if(msg)msg.replaceChildren();
+}
+function toggleProfilePassword(){
+  const panel=document.getElementById('profile-password-panel'),pass=document.getElementById('profile-password');
+  if(!panel||!pass||!currentUser||_profilePasswordBusy)return;
+  if(!panel.hidden){resetProfilePasswordForm();return;}
+  resetProfilePasswordForm();panel.hidden=false;pass.disabled=false;document.getElementById('profile-password-toggle').setAttribute('aria-expanded','true');
+  pass.focus({preventScroll:true});
+}
 async function saveProfile(){
-  const nick=document.getElementById('profile-nickname').value.trim();
-  const pass=document.getElementById('profile-password').value;
-  const msg=document.getElementById('profile-msg');
+  const nick=document.getElementById('profile-nickname').value.trim(),msg=document.getElementById('profile-msg'),btn=document.getElementById('profile-save');
   if(!nick){showMsg(msg,'Никнейм не может быть пустым.','error');return;}
-  if(!currentUser)return;
-  if(pass&&pass.length<6){showMsg(msg,'Минимум 6 символов.','error');return;}
-  const uid=currentUser.uid;
-  const {data,error}=await sb.from('users').update({nickname:nick}).eq('id',uid).select('nickname').single();
-  if(error||!data){showMsg(msg,'Ошибка: '+(error?.message||'Сохранение не подтверждено'),'error');return;}
-  if(currentUser?.uid!==uid||_liveAccessToken?.user?.id!==uid)return;
-  currentUser.nickname=data.nickname;
-  if(pass){
-    if(pass.length<6){showMsg(msg,'Минимум 6 символов.','error');return;}
-    const {error:pe} = await sb.auth.updateUser({password:pass});
-    if(currentUser?.uid!==uid||_liveAccessToken?.user?.id!==uid)return;
-    if(pe){showMsg(msg,'Ошибка смены пароля: '+pe.message,'error');return;}
-  }
-  document.getElementById('profile-password').value='';renderNav(); showMsg(msg,'Сохранено!','success');
+  if(!currentUser||_profileSaveBusy)return;
+  const uid=currentUser.uid;if(!ownProfileSession(uid))return;
+  _profileSaveBusy=true;btn.disabled=true;
+  try{
+    const {data,error}=await sb.from('users').update({nickname:nick}).eq('id',uid).select('nickname').single();
+    if(!ownProfileSession(uid))return;
+    if(error||!data){showMsg(msg,'Не удалось сохранить профиль. Повторите попытку.','error');return;}
+    currentUser.nickname=data.nickname;renderNav();showMsg(msg,'Профиль сохранён!','success');
+  }catch(e){if(ownProfileSession(uid))showMsg(msg,'Не удалось сохранить профиль. Проверьте подключение.','error');}
+  finally{_profileSaveBusy=false;btn.disabled=false;}
+}
+async function changeProfilePassword(){
+  const panel=document.getElementById('profile-password-panel'),pass=document.getElementById('profile-password'),code=document.getElementById('profile-password-code'),mfa=document.getElementById('profile-password-mfa'),msg=document.getElementById('profile-password-msg'),btn=document.getElementById('profile-password-submit');
+  if(!currentUser||_profilePasswordBusy||panel.hidden||pass.disabled)return;
+  if(pass.value.length<6){showMsg(msg,'Пароль должен содержать не менее 6 символов.','error');return;}
+  const uid=currentUser.uid,epoch=_profilePasswordEpoch,password=pass.value;
+  const active=()=>ownProfileSession(uid)&&epoch===_profilePasswordEpoch&&!panel.hidden;
+  if(!active())return;
+  _profilePasswordBusy=true;btn.disabled=true;pass.disabled=true;code.disabled=true;
+  try{
+    const {data:level,error:levelError}=await sb.auth.mfa.getAuthenticatorAssuranceLevel();
+    if(!active())return;
+    if(levelError||!level)throw levelError||new Error('assurance unavailable');
+    if(level.nextLevel==='aal2'&&level.currentLevel!=='aal2'){
+      const {data:factors,error:listError}=await sb.auth.mfa.listFactors();
+      if(!active())return;
+      if(listError)throw listError;
+      const factor=(factors?.totp||[]).find(x=>x.status==='verified');
+      if(!factor){showMsg(msg,'Для смены пароля требуется подтверждение 2FA. Обратитесь в поддержку, если приложение недоступно.','error');return;}
+      mfa.hidden=false;
+      const otp=normalizeMfaCode(code.value);
+      if(!/^\d{6}$/.test(otp)){showMsg(msg,'Введите шесть цифр из приложения и снова нажмите «Изменить пароль».','error');return;}
+      try{await verifyProfileFactor(uid,factor.id,otp);}catch(e){if(active()){code.value='';showMsg(msg,mfaErrorText(e),'error');}return;}
+      if(!active())return;
+    }
+    const {error}=await sb.auth.updateUser({password});
+    if(!active())return;
+    if(error){const c=String(error.code||'');if(c.includes('aal2')||/aal2/i.test(error.message||'')){mfa.hidden=false;showMsg(msg,mfaErrorText(error),'error');}else if(c==='same_password')showMsg(msg,'Новый пароль должен отличаться от текущего.','error');else if(c==='weak_password')showMsg(msg,'Выберите более надёжный пароль.','error');else showMsg(msg,'Не удалось изменить пароль. Проверьте требования к паролю и подключение.','error');return;}
+    resetProfilePasswordForm();showMsg(document.getElementById('profile-msg'),'Пароль успешно изменён.','success');renderAdminMfa();
+  }catch(e){if(active())showMsg(msg,mfaErrorText(e),'error');}
+  finally{_profilePasswordBusy=false;btn.disabled=false;if(active()){pass.disabled=false;code.disabled=mfa.hidden;}}
 }
 let _avatarUploadBusy=false;
 async function handleAvatarUpload(e){
@@ -1808,7 +1872,7 @@ function showPageRaw(name,options={}){
   cancelSectionJump();
   if(name!=='chapter'){onlineNotesReset();flushReadPosition(true);onlinePager?.mode(false);++_chapterRequest;++_commentsLoadId;++_reactionLoadId;_reactChapterId=null;_posChapter=null;clearTimeout(_posTimer);}
   if(name!=='forum-thread'){++_forumLoadId;unsubForumPosts();_currentThreadId=null;_forumAttachFiles.reply=[];}
-  if(name!=='profile'){resetAdminMfaSetup();const w=document.getElementById('translator-workspace');if(w){w.hidden=true;w.replaceChildren();}}
+  if(name!=='profile'){resetProfilePasswordForm();resetAdminMfaSetup();const w=document.getElementById('translator-workspace');if(w){w.hidden=true;w.replaceChildren();}}
   if(name!=='admin')clearExtendedAdmin();
   if(name!=='chapter'){ const t=document.getElementById('typo-btn'); if(t)t.style.display='none'; }
   setTimeout(updateReadProgress,0);
@@ -3184,7 +3248,7 @@ async function doResetPassword(){
     });
     if(!res.ok){
       const e = await res.json().catch(()=>({message:res.statusText}));
-      msg.innerHTML='<span style="color:var(--red);font-size:0.88rem">Ошибка: '+esc(e.msg||e.message||res.statusText)+'</span>';
+      msg.textContent=/aal2/i.test(e.msg||e.message||'')?'Для смены пароля требуется подтверждение двухфакторного входа. Если приложение недоступно, обратитесь в поддержку.':('Не удалось изменить пароль. Запросите новую ссылку или повторите попытку.');
     } else {
       _recoveryToken = null;
       try{

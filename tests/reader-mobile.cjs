@@ -135,13 +135,22 @@ async function onlineControls(browser,label,origin){
      const g=await page.locator('#access-modal .modal-box').evaluate(box=>{
       const rect=e=>{const r=e.getBoundingClientRect();return {left:r.left,right:r.right,top:r.top,bottom:r.bottom,width:r.width,height:r.height,cx:r.left+r.width/2,cy:r.top+r.height/2};};
       const price=box.querySelector('.bb-p'),buy=box.querySelector('.bb-b'),a=[...box.querySelectorAll('.tg-action-row>a')],icons=a.map(e=>rect(e.querySelector('.svc-ico'))),buttons=a.map(rect),p=rect(price),b=rect(buy),outer=rect(box),input=rect(box.querySelector('#access-code-input')),submit=rect(box.querySelector('.access-submit'));
-      return {fit:box.scrollWidth<=box.clientWidth+1&&[p,b,input,submit,...buttons].every(r=>r.left>=outer.left-1&&r.right<=outer.right+1),priceFit:price.scrollWidth<=price.clientWidth+1,priceText:price.textContent,priceSingle:getComputedStyle(price).whiteSpace==='nowrap',aligned:Math.abs(p.cy-b.cy)<1||p.bottom<=b.top+1,buttonsEqual:Math.abs(buttons[0].width-buttons[1].width)<1&&Math.abs(buttons[0].height-buttons[1].height)<1,iconsCentered:icons.every((r,i)=>Math.abs(r.cx-buttons[i].cx)<1&&Math.abs(r.width-r.height)<1)&&Math.abs(icons[0].top-icons[1].top)<1,formAligned:Math.abs(input.left-submit.left)<1&&Math.abs(input.right-submit.right)<1&&input.height>=44&&submit.height>=44,buyTap:b.height>=44,correctLink:box.querySelector('.btn-stars').getAttribute('href')==='https://t.me/+aiqhiGzleiY0NDQy'};
+      return {fit:box.scrollWidth<=box.clientWidth+1&&[p,b,input,submit,...buttons].every(r=>r.left>=outer.left-1&&r.right<=outer.right+1),priceFit:price.scrollWidth<=price.clientWidth+1,priceText:price.textContent,priceSingle:getComputedStyle(price).whiteSpace==='nowrap',aligned:p.bottom<=b.top+1&&Math.abs(p.right-b.right)<1&&Math.abs(box.querySelector('.bb-l').getBoundingClientRect().right)<=b.left+1&&getComputedStyle(box.querySelector('.bb-r')).borderTopWidth==='0px',buttonsEqual:Math.abs(buttons[0].width-buttons[1].width)<1&&Math.abs(buttons[0].height-buttons[1].height)<1,iconsCentered:icons.every((r,i)=>Math.abs(r.cx-buttons[i].cx)<1&&Math.abs(r.width-r.height)<1)&&Math.abs(icons[0].top-icons[1].top)<1,formAligned:Math.abs(input.left-submit.left)<1&&Math.abs(input.right-submit.right)<1&&input.height>=44&&submit.height>=44,buyTap:b.height>=44,correctLink:box.querySelector('.btn-stars').getAttribute('href')==='https://t.me/+aiqhiGzleiY0NDQy'};
      });
      assert.ok(g.fit&&g.priceFit&&g.priceSingle&&g.aligned&&g.buttonsEqual&&g.iconsCentered&&g.formAligned&&g.buyTap&&g.correctLink&&g.priceText===price.toLocaleString('ru-RU')+' ₽',JSON.stringify({width,dark,price,g}));
      await page.evaluate(()=>closeAccessModal());
     }
    }
  }
+ for(const width of [320,375,390,768,1440]){
+   await page.setViewportSize({width,height:812});
+   const g=await page.locator('.community-grid').evaluate(grid=>{
+    const cards=[...grid.querySelectorAll('.community-card')],r=grid.getBoundingClientRect();
+    return {links:cards.map(a=>a.href),fit:cards.every(a=>{const b=a.getBoundingClientRect();return b.left>=r.left-1&&b.right<=r.right+1&&a.scrollWidth<=a.clientWidth+1;}),images:cards.every(a=>{const i=a.querySelector('img');return i.complete&&i.naturalWidth===80&&i.naturalHeight===80;}),equal:Math.abs(cards[0].getBoundingClientRect().width-cards[1].getBoundingClientRect().width)<1};
+   });
+   assert.ok(g.fit&&g.images&&g.equal,JSON.stringify({width,g}));assert.deepEqual(g.links,['https://t.me/Oscalesandink','https://t.me/dragonsmalltalk']);
+ }
+ console.log('PASS: '+label+' two community cards, local image decoding, links and responsive bounds');
  await page.evaluate(()=>document.body.classList.remove('dark'));
  console.log('PASS: '+label+' access dialog 48 price/theme/viewport combinations; alignment, no clipping, links and touch sizes');
  await ctx.close();console.log('PASS: '+label+' online settings at 320/375/390px, dark/light controls, guest login prompt and account note create/edit/delete');

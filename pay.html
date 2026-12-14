@@ -34,8 +34,8 @@ h1{font-family:'Playfair Display',serif;font-weight:700;color:var(--red);font-si
  box-shadow:0 20px 50px rgba(26,15,10,.14);backdrop-filter:blur(6px);overflow:hidden}
 .pay:before{content:"";position:absolute;inset:0 0 auto;height:4px;background:linear-gradient(90deg,var(--red),var(--gold))}
 .lbl{color:var(--muted);font-size:.9rem}
-.price{font-family:'Playfair Display',serif;font-size:2.8rem;font-weight:700;margin:2px 0 2px;color:var(--ink)}
-.price small{font-size:1.2rem;color:var(--muted);font-weight:400}
+.pay>.lbl:first-child,.pay>.once{text-align:center}
+.price{display:block;width:100%;text-align:center;white-space:nowrap;font-family:system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;font-variant-numeric:lining-nums tabular-nums;font-feature-settings:"lnum" 1,"tnum" 1;font-size:clamp(1.75rem,7vw,2.8rem);line-height:1.2;font-weight:700;margin:4px 0;color:var(--ink)}
 .once{color:var(--ok);font-size:.92rem;margin-bottom:18px}
 .row{display:flex;justify-content:space-between;padding:9px 0;border-top:1px dashed var(--line);font-size:.95rem}
 .row span:first-child{color:var(--muted)}.row span:last-child{min-width:0;text-align:right;overflow-wrap:anywhere}.row{gap:12px}.wrap>*{min-width:0}.book>*{min-width:0}.book h1,.top .brand,.msg{overflow-wrap:anywhere}.brand img{flex:none}.back{flex:none}.m{min-width:0}.m span{min-width:0;overflow-wrap:anywhere}
@@ -151,7 +151,7 @@ function msg(t,ok){const m=$('msg');m.className='msg '+(ok?'ok':'err');m.textCon
   $('title').textContent=b.title; $('title').classList.remove('skel');
   $('author').textContent=b.author||'';
   if(!b.access_enabled||!Number.isFinite(Number(b.price))||Number(b.price)<=0){ $('price').textContent='—'; msg('Эта книга не продаётся.'); return; }
-  $('price').innerHTML=Number(b.price).toLocaleString('ru-RU')+' <small>₽</small>';
+  $('price').textContent=Number(b.price).toLocaleString('ru-RU',{maximumFractionDigits:2})+' ₽';
   if(mode==='bundle'){
     const r=await sb.from('books').select('id,title,author,price,access_enabled').eq('id',second).maybeSingle(),other=r.data;
     if(r.error||!other?.access_enabled||!(Number(other.price)>0))throw new Error('Вторая книга недоступна для покупки.');

@@ -28,7 +28,7 @@ jobs:
           TOOLS="$SDK/build-tools/35.0.0"
           JAR="$SDK/platforms/android-35/android.jar"
           mkdir -p build/classes build/dex
-          javac -encoding UTF-8 -source 8 -target 8 -bootclasspath "$JAR" -d build/classes $(find src -name '*.java')
+          javac -encoding UTF-8 -source 8 -target 8 -classpath "$JAR" -d build/classes $(find src -name '*.java')
           jar cf build/classes.jar -C build/classes .
           "$TOOLS/d8" --min-api 23 --lib "$JAR" --output build/dex build/classes.jar
           "$TOOLS/aapt2" link -I "$JAR" --manifest AndroidManifest.xml -o build/unsigned.apk

@@ -1,0 +1,45 @@
+name: Build Leaf Android reader
+on:
+  push:
+    branches: [markdown-reader-android]
+permissions:
+  contents: read
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile and test Markdown
+        run: |
+          cd android-reader
+          mkdir -p build/test
+          javac -encoding UTF-8 -d build/test src/ru/tarabarshchina/reader/Markdown.java tests/MarkdownTest.java
+          java -cp build/test ru.tarabarshchina.reader.MarkdownTest
+      - name: Build signed Android APK
+        shell: bash
+        run: |
+          set -euxo pipefail
+          cd android-reader
+          SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT}}"
+          if [ ! -f "$SDK/platforms/android-35/android.jar" ] || [ ! -x "$SDK/build-tools/35.0.0/aapt2" ]; then
+            sdkmanager "platforms;android-35" "build-tools;35.0.0"
+          fi
+          TOOLS="$SDK/build-tools/35.0.0"
+          JAR="$SDK/platforms/android-35/android.jar"
+          mkdir -p build/classes build/dex
+          javac -encoding UTF-8 -source 8 -target 8 -bootclasspath "$JAR" -d build/classes $(find src -name '*.java')
+          jar cf build/classes.jar -C build/classes .
+          "$TOOLS/d8" --min-api 23 --lib "$JAR" --output build/dex build/classes.jar
+          "$TOOLS/aapt2" link -I "$JAR" --manifest AndroidManifest.xml -o build/unsigned.apk
+          zip -j build/unsigned.apk build/dex/classes.dex
+          "$TOOLS/zipalign" -f -p 4 build/unsigned.apk build/aligned.apk
+          keytool -genkeypair -keystore build/local-build.jks -storepass changeit -keypass changeit -alias reader -keyalg RSA -keysize 2048 -validity 3650 -dname "CN=Leaf Reader Local Build"
+          "$TOOLS/apksigner" sign --ks build/local-build.jks --ks-pass pass:changeit --key-pass pass:changeit --out build/List-reader.apk build/aligned.apk
+          "$TOOLS/apksigner" verify --verbose build/List-reader.apk
+          "$TOOLS/aapt2" dump badging build/List-reader.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: List-reader-Android
+          path: android-reader/build/List-reader.apk
+          retention-days: 30

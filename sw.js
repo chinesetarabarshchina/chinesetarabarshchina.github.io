@@ -1,7 +1,7 @@
 // Cache static assets only. Never cache requests containing tokens, payments or API responses.
-const CACHE='tarabar-v51-splash-no-flash';
-const RELEASE='20261216-1';
-const SHELL=['/index.html','/site-boot.js?v=20261216-1','/site-app.js?v=20261216-1','/offline.html','/reader-guide.pdf','/reader-guide-dragon.pdf','/reader-pager.js?v=3','/reader-pager.css?v=2','/reader-controls.css?v=2','/shop-site.css?v=1','/offline-store.js?v=10','/offline-reader.js?v=11','/offline-reader.css?v=10','/vendor/supabase-2.49.4.js','/public-catalog.json','/manifest.webmanifest','/icon-192.png','/icon-512-app.png','/icon-maskable.png'];
+const CACHE='tarabar-v52-dark-first-paint';
+const RELEASE='20261216-2';
+const SHELL=['/index.html','/site-boot.js?v=20261216-2','/site-app.js?v=20261216-2','/offline.html','/reader-guide.pdf','/reader-guide-dragon.pdf','/reader-pager.js?v=3','/reader-pager.css?v=2','/reader-controls.css?v=2','/shop-site.css?v=1','/offline-store.js?v=10','/offline-reader.js?v=11','/offline-reader.css?v=10','/vendor/supabase-2.49.4.js','/public-catalog.json','/manifest.webmanifest','/icon-192.png','/icon-512-app.png','/icon-maskable.png'];
 const STATIC=new Set([...SHELL,'/vendor/mammoth-1.6.0.js','/favicon.png']);
 const OPTIONAL=new Set(['/reader-guide.pdf','/reader-guide-dragon.pdf','/public-catalog.json','/manifest.webmanifest','/icon-192.png','/icon-512-app.png','/icon-maskable.png']);
 self.addEventListener('install',e=>e.waitUntil((async()=>{
@@ -44,7 +44,7 @@ self.addEventListener('fetch',e=>{
   return;
  }
  const key=url.pathname+url.search;
- if(key==='/public-catalog.json'||key==='/reader-guide.pdf'||key==='/reader-guide-dragon.pdf')e.respondWith(fresh(req,key));
+ if(key==='/manifest.webmanifest'||key==='/public-catalog.json'||key==='/reader-guide.pdf'||key==='/reader-guide-dragon.pdf')e.respondWith(fresh(req,key));
  else if((url.pathname==='/site-boot.js'||url.pathname==='/site-app.js')&&STATIC.has(key))e.respondWith(fresh(req,key));
  else if(STATIC.has(key))e.respondWith(cachedFirst(req,key));
 });

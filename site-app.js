@@ -381,7 +381,9 @@ function hideLoading(){
   el._hiding=true;
   // Preserve the currently rendered opacity before cancelling CSS auto-hide.
   // Never bring an already hidden splash back to the screen.
-  const opacity=Number.parseFloat(getComputedStyle(el).opacity);
+  const style=getComputedStyle(el);
+  if(style.display==='none'){el.remove();return;}
+  const opacity=Number.parseFloat(style.opacity);
   if(!Number.isFinite(opacity)||opacity<=0.01){el.remove();return;}
   el.style.opacity=String(opacity);
   el.style.animation='none';
@@ -980,8 +982,12 @@ const THEMES = [
 ];
 let _currentTheme = 'light';
 function applyTheme(id) {
-  THEMES.forEach(t => document.body.classList.remove(t.id));
-  if (id !== 'light') document.body.classList.add(id);
+  if(typeof window.applySiteThemeEarly==='function')id=window.applySiteThemeEarly(id);
+  else {
+    if(!THEMES.some(t=>t.id===id))id='light';
+    THEMES.forEach(t => document.body.classList.remove(t.id));
+    if(id!=='light')document.body.classList.add(id);
+  }
   _currentTheme = id;
   try{localStorage.setItem('theme', id);}catch(_){}
 }

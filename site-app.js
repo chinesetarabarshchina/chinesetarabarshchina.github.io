@@ -375,21 +375,21 @@ async function loadSiteData(){
 }
 
 // ═══ ЗАГРУЗКА ЭКРАНА ══════════════════════════
-const _loadStart = Date.now();
 function hideLoading(){
   const el=document.getElementById('loading-screen');
   if(!el||el._hiding)return;
   el._hiding=true;
+  // Preserve the currently rendered opacity before cancelling CSS auto-hide.
+  // Never bring an already hidden splash back to the screen.
+  const opacity=Number.parseFloat(getComputedStyle(el).opacity);
+  if(!Number.isFinite(opacity)||opacity<=0.01){el.remove();return;}
+  el.style.opacity=String(opacity);
   el.style.animation='none';
-  const elapsed=Date.now()-_loadStart;
-  const delay=Math.max(0,300-elapsed);
-  setTimeout(()=>{
-    if(!el)return;
-    el.style.transition='opacity 0.5s ease';
-    el.style.opacity='0';
-    el.style.pointerEvents='none';
-    setTimeout(()=>{ if(el.parentNode) el.parentNode.removeChild(el); },550);
-  },delay);
+  el.style.pointerEvents='none';
+  el.style.transition='opacity 0.25s ease';
+  void el.offsetWidth;
+  el.style.opacity='0';
+  setTimeout(()=>el.remove(),300);
 }
 (function(){
   const phrases = ['Открываем свиток...','Листаем страницы...','Загружаем переводы...','Почти готово...','故事已开始...'];

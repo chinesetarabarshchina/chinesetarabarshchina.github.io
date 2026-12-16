@@ -36,6 +36,8 @@ function applySettings(preserve=false){
  const root=document.documentElement;
  for(const [k,v] of Object.entries({'--reading-size':settings.size+'px','--reading-line':settings.line,'--reading-margin':settings.margin+'px','--reading-paragraph':settings.paragraph+'em','--reading-family':families[settings.family],'--reading-align':settings.alignment,'--reading-width':settings.width+'px','--reading-weight':settings.weight,'--reading-brightness':settings.brightness/100}))root.style.setProperty(k,v);
  root.dataset.theme=settings.theme;
+ const themeMeta=document.querySelector('meta[name="theme-color"]');
+ if(themeMeta)themeMeta.setAttribute('content',getComputedStyle(root).getPropertyValue('--bg').trim()||'#f4ead5');
  for(const k of ['line','margin','paragraph','family','alignment','theme','width','mode','weight','brightness'])$(k).value=String(settings[k]);
  $('brightness-label').textContent=settings.brightness+'%';$('weight-label').textContent=String(settings.weight);$('size-label').textContent=settings.size+' px';$('line-label').textContent=String(settings.line);$('margin-label').textContent=settings.margin+' px';$('paragraph-label').textContent=settings.paragraph+' em';
  setPref('offline-reader-settings-v3',JSON.stringify(settings));

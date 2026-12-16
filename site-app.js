@@ -205,23 +205,28 @@ function showLoadError(err){
   el.replaceChildren(msg,retry);el.style.display='flex';
 }
 function hideLoadError(){ const el=document.getElementById('global-err'); if(el) el.style.display='none'; }
-let _firstLoad=true, _routed=false;
+let _firstLoad=true, _routed=false, _chapterCatalogStatus='loading';
 // ═══ ССЫЛКИ НА КНИГИ И ГЛАВЫ (#/book/1/ch/ID) ═══
 function bookUrl(bookId){ return location.pathname+location.search+'#/book/'+bookId; }
 function chapterUrl(bookId,chId){ return bookUrl(bookId)+'/ch/'+encodeURIComponent(chId); }
 function baseUrl(){ return location.pathname+location.search; }
-function routeFromHash(){
+function routeFromHash(chaptersReady=true){
   const m=(location.hash||'').match(/^#\/book\/(\d+)(?:\/ch\/(.+))?$/);
-  if(!m) return;
+  if(!m || (m[2]&&!chaptersReady)) return false;
   const bookId=Number(m[1]);
-  if(!getData('books',[]).some(b=>String(b.id)===String(bookId))) return;
+  if(!getData('books',[]).some(b=>String(b.id)===String(bookId))) return false;
   _navStack.length=0;
   if(m[2]){
-    let chId;try{chId=decodeURIComponent(m[2]);}catch(_){return;}
+    let chId;try{chId=decodeURIComponent(m[2]);}catch(_){return false;}
     const idx=getChapters(bookId).findIndex(c=>String(c.id)===chId);
-    if(idx>=0){ currentBookId=bookId; _navStack.push({type:'main'}); openChapter(bookId,idx); return; }
+    if(idx>=0){ currentBookId=bookId; _navStack.push({type:'main'}); openChapter(bookId,idx); return true; }
   }
   openBookDetail(bookId);
+  return true;
+}
+function tryInitialBookRoute(chaptersReady){
+  if(_routed)return;
+  try{if(routeFromHash(chaptersReady))_routed=true;}catch(e){console.warn('Invalid link',e);}
 }
 function openChapterById(bookId,chId){
   const idx=getChapters(bookId).findIndex(c=>String(c.id)===String(chId));
@@ -307,7 +312,7 @@ async function loadSiteData(){
     })();
     // книги отрисовываем, как только пришли — не ждём главы и блог
     booksP.then(res=>{
-      if(res.data){ _cache['books']=res.data; renderWorksGrid(); hideLoadError(); if(_firstLoad){ _firstLoad=false; hideLoading(); } }
+      if(res.data){ _cache['books']=res.data; renderWorksGrid(); hideLoadError(); if(_firstLoad){ _firstLoad=false; hideLoading(); } tryInitialBookRoute(false); }
     });
     const [booksRes, chaptersRes, postsRes, textsRes] = await Promise.all([
       booksP,
@@ -317,10 +322,10 @@ async function loadSiteData(){
     ]);
     const failed=[booksRes,chaptersRes,postsRes,textsRes].find(x=>x.error);
     if(failed)showLoadError(failed.error);else hideLoadError();
-    if(booksRes.error&&!getData('books',[]).length){
+    if(booksRes.error&&(!getData('books',[]).length||(/^#\/book\/(\d+)/.test(location.hash)&&!getData('books',[]).some(b=>String(b.id)===location.hash.match(/^#\/book\/(\d+)/)[1])))){
       try{
         const r=await fetch('public-catalog.json',{cache:'no-cache'});
-        if(r.ok){const snapshot=await r.json();if(Array.isArray(snapshot.books)){_cache['books']=snapshot.books;showLoadError('Показан резервный каталог. Чтение требует подключения.');}}
+        if(r.ok){const snapshot=await r.json();if(Array.isArray(snapshot.books)){const byId=new Map(getData('books',[]).map(b=>[String(b.id),b]));for(const b of snapshot.books){if(!byId.has(String(b.id)))byId.set(String(b.id),publicBookMeta(b));}_cache['books']=Array.from(byId.values());showLoadError('Показан резервный каталог. Чтение требует подключения.');}}
       }catch(_){}
     }
 
@@ -331,6 +336,7 @@ async function loadSiteData(){
       console.error('❌ books load error:', booksRes.error, '— проверь RLS политики в Supabase!');
     }
 
+    _chapterCatalogStatus=chaptersRes.data?'ready':'error';
     if(chaptersRes.data) {
       _cache['chapters'] = chaptersRes.data;
     } else if(chaptersRes.error) {
@@ -359,9 +365,12 @@ async function loadSiteData(){
       renderAdminChapters();renderAdminBooks();renderAdminBlogList();renderAdminComments();
     }
     if(document.getElementById('page-book').classList.contains('active')&&currentBookId!==null){
+      const book=getData('books',[]).find(b=>String(b.id)===String(currentBookId));
+      if(book)renderBookHeader(book);
       renderChaptersList(currentBookId);
     }
   } catch(err){
+    _chapterCatalogStatus='error';
     console.error('Supabase load error:', err);
     showLoadError(err?.message||'Ошибка подключения');
   } finally { _siteLoading=false; }
@@ -369,7 +378,7 @@ async function loadSiteData(){
   if(_firstLoad){ _firstLoad=false; hideLoading(); }
   if(!getData('books',[]).length)renderWorksGrid();
   if(currentUser)loadNotifs();
-  if(!_routed && getData('books',[]).length && getData('chapters',[]).length){ _routed=true; try{routeFromHash();}catch(e){console.warn('Invalid link',e);}}
+  tryInitialBookRoute(_chapterCatalogStatus==='ready'||getData('chapters',[]).length>0);
   if(!_cache['comments']) _cache['comments']={};
   if(!_cache['users']) _cache['users']={};
 }
@@ -1448,7 +1457,7 @@ function renderChaptersList(bookId){
   const isAdmin=currentUser&&currentUser.role==='admin';
   const readCount=getRP()[bookId]||0;
   const list=document.getElementById('chapters-list');
-  if(!all.length){list.innerHTML='<li style="color:var(--muted);padding:20px 0">Глав пока нет.</li>';return;}
+  if(!all.length){const msg=_chapterCatalogStatus==='loading'?'Загружаем оглавление…':_chapterCatalogStatus==='error'?'Не удалось загрузить оглавление. Повторите попытку.':'Глав пока нет.';list.innerHTML='<li style="color:var(--muted);padding:20px 0">'+msg+(_chapterCatalogStatus==='error'?' <button class="btn-plain" onclick="loadSiteData()">Повторить</button>':'')+'</li>';return;}
   const q=(_chList.q||'').toLowerCase();
   const items=all.map((ch,idx)=>({ch,idx})).filter(x=>!q||(x.ch.title||'').toLowerCase().includes(q)||String(x.idx+1)===q);
   const pages=Math.max(1,Math.ceil(items.length/CH_PAGE));
@@ -1998,7 +2007,7 @@ function renderWorksGrid(){
     const cover=safeImg(b.cover);
     return '<div class="work-card" onclick="openBookModal('+Number(b.id)+')" style="'+(cover?'position:relative':'')+'">'+(cover?'<img src="'+cover+'" alt="" loading="lazy" decoding="async" style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover;pointer-events:none"><div style="position:absolute;inset:0;background:var(--parchment);opacity:0.88"></div><div style="position:relative">':'')+
       (isAdmin?'<button class="card-edit-btn" onclick="event.stopPropagation();adminEditBookForm('+b.id+')">✎</button>':'')+
-      '<div class="work-badge">'+esc(b.badge)+(hasNew?'<span class="badge-new">Новая</span>':'')+'</div>'+
+      '<div class="work-badge-row"><span class="work-badge">'+esc(b.badge)+'</span>'+(hasNew?'<span class="badge-new">Новая</span>':'')+'</div>'+
       '<div class="work-genre">'+esc(b.genre||'')+'</div>'+
       '<div class="work-title">'+esc(b.title)+'</div>'+
       '<div class="work-author">'+esc(b.author)+'</div>'+translatorCredit(b,true)+

@@ -1030,7 +1030,7 @@ document.addEventListener('pointerdown',e=>{if(!e.target.closest?.('nav'))closeB
 document.addEventListener('keydown',e=>{if(e.key==='Escape')closeBurger();});
 
 // ═══ BOOK MODAL ═══════════════════════════════
-function shopBookLinks(b){if(!b?.access_enabled||!(Number(b.price)>0))return '';const id=Number(b.id);if(!Number.isSafeInteger(id)||id<=0)return '';return '<div class="shop-book-links">'+(!isBookUnlocked(id)?'<a class="btn-plain" href="shop.html?book='+id+'">Комплект −10%</a>':'')+'<a class="btn-plain" href="pay.html?book='+id+'&amp;mode=gift">Подарить</a></div>';}
+function shopBookLinks(b){if(!b?.access_enabled||!(Number(b.price)>0))return '';const id=Number(b.id);if(!Number.isSafeInteger(id)||id<=0)return '';return '<div class="shop-book-links">'+(!hasPermanentBookAccess(id)?'<a class="btn-plain" href="shop.html?book='+id+'">Комплект −10%</a>':'')+'<a class="btn-plain" href="pay.html?book='+id+'&amp;mode=gift">Подарить</a></div>';}
 function openBookModal(id){
   const b=getData('books',[]).find(x=>String(x.id)===String(id)); if(!b)return;
   recordCatalogStage(id,'card');
@@ -1116,6 +1116,16 @@ function setBookCode(bookId,code){ try{ const m=JSON.parse(localStorage.getItem(
 function getUnlockedBooks(){
   try{return JSON.parse(localStorage.getItem(accessStorageKey('_unlockedBooks'))||'{}');}catch(_){return {};}
 }
+function forgetBookCode(bookId){
+  const key=String(bookId);
+  for(const base of ['_bookCodes','_unlockedBooks']){
+    try{const store=accessStorageKey(base),m=JSON.parse(localStorage.getItem(store)||'{}');delete m[key];localStorage.setItem(store,JSON.stringify(m));}catch(_){}
+  }
+  if(_cache['access_uid']===currentUser?.uid)_cache['subscription_access']=(_cache['subscription_access']||[]).filter(id=>String(id)!==key);
+}
+function hasPermanentBookAccess(bookId){
+  return !!currentUser&&_cache['access_uid']===currentUser.uid&&(_cache['access']||[]).some(x=>String(x)===String(bookId));
+}
 function freePreviewCount(bookId){
   const b=getData('books',[]).find(x=>String(x.id)===String(bookId));
   const n=Number(b&&b.free_chapters);
@@ -1139,18 +1149,23 @@ function previewPurchaseButton(bookId,idx,label){
 function isBookUnlocked(bookId){
   const b=getData('books',[]).find(x=>String(x.id)===String(bookId));
   if(!b||!b.access_enabled) return true;
-  if(currentUser&&_cache['access_uid']===currentUser.uid&&(_cache['access']||[]).some(x=>String(x)===String(bookId))) return true;
-  const unlocked=getUnlockedBooks();
-  return unlocked[String(bookId)]===true;
+  if(hasPermanentBookAccess(bookId))return true;
+  if(currentUser&&_cache['access_uid']===currentUser.uid&&(_cache['subscription_access']||[]).some(x=>String(x)===String(bookId)))return true;
+  return !!getBookCode(bookId)&&getUnlockedBooks()[String(bookId)]===true;
 }
 // ═══ ОПЛАТА (Platega) ═══
 async function loadAccess(){
-  if(!currentUser){_cache['access']=[];_cache['access_uid']=null;return false;}
+  if(!currentUser){_cache['access']=[];_cache['subscription_access']=[];_cache['access_uid']=null;return false;}
   const uid=currentUser.uid;
-  if(_cache['access_uid']!==uid){_cache['access']=[];_cache['access_uid']=uid;}
-  const {data,error}=await sb.from('book_access').select('book_id').eq('user_id',uid);
-  if(!currentUser||currentUser.uid!==uid||error||!Array.isArray(data))return false;
-  _cache['access']=data.map(r=>r.book_id);
+  if(_cache['access_uid']!==uid){_cache['access']=[];_cache['subscription_access']=[];_cache['access_uid']=uid;}
+  const [paid,subscription]=await Promise.all([
+    sb.from('book_access').select('book_id').eq('user_id',uid),
+    Promise.resolve(sb.rpc('subscription_book_ids')).catch(()=>({error:true}))
+  ]);
+  if(!currentUser||currentUser.uid!==uid)return false;
+  if(!subscription.error&&Array.isArray(subscription.data))_cache['subscription_access']=subscription.data;
+  if(paid.error||!Array.isArray(paid.data))return false;
+  _cache['access']=paid.data.map(r=>r.book_id);
   // Renew private offline access only for a currently verified, non-banned account.
   const offline=window.OfflineLibrary;
   if(offline?.identity()?.uid===uid){
@@ -1237,17 +1252,21 @@ async function submitAccessCode(){
   if(!entered||entered.length>256){showMsg(document.getElementById('access-msg'),'Введите корректный код.','error');return;}
   _accessCodeBusy=true;
   let result;
-  try{result=await sb.rpc('check_book_code',{p_book_id:Number(bookId),p_code:entered});}catch(e){result={error:{message:e?.message||'Ошибка подключения'}};}finally{_accessCodeBusy=false;}
+  try{result=await sb.rpc(uid?'redeem_book_code':'check_book_code',{p_book_id:Number(bookId),p_code:entered});}catch(e){result={error:{message:e?.message||'Ошибка подключения'}};}finally{_accessCodeBusy=false;}
   if(_pendingAccessAction!==pending||(currentUser?.uid||null)!==uid)return;
   const {data:ok,error}=result;
   if(error){ document.getElementById('access-msg').innerHTML='<p style="color:var(--red)">Ошибка проверки: '+esc(error.message)+'</p>'; return; }
   if(ok===true){
-    setBookCode(bookId,entered);
-    if(currentUser){try{await sb.rpc('redeem_book_code',{p_book_id:Number(bookId),p_code:entered});if((currentUser?.uid||null)===uid)await loadAccess();}catch(_){}}
-    if(_pendingAccessAction!==pending||(currentUser?.uid||null)!==uid)return;
-    const unlocked=getUnlockedBooks();
-    unlocked[String(bookId)]=true;
-    try{localStorage.setItem(accessStorageKey('_unlockedBooks'),JSON.stringify(unlocked));}catch(_){}
+    if(uid){
+      forgetBookCode(bookId);
+      if(_cache['access_uid']===uid)_cache['subscription_access']=[...new Set([...(_cache['subscription_access']||[]),Number(bookId)])];
+      else { _cache['access']=[];_cache['subscription_access']=[Number(bookId)];_cache['access_uid']=uid; }
+    }else{
+      setBookCode(bookId,entered);
+      const unlocked=getUnlockedBooks();
+      unlocked[String(bookId)]=true;
+      try{localStorage.setItem(accessStorageKey('_unlockedBooks'),JSON.stringify(unlocked));}catch(_){}
+    }
     _pendingAccessAction=null;
     document.getElementById('access-modal').classList.remove('active');
     if(action)action();
@@ -1284,7 +1303,7 @@ function renderBookHeader(b){
     '<button class="btn-plain" onclick="goBack()" style="margin-bottom:16px">← Назад</button>'+
     '<div class="section-tag">Произведение</div><h2>'+esc(b.title)+'</h2>'+
     '<p style="color:var(--muted);font-style:italic">'+esc(b.author)+'</p>'+translatorCredit(b,true)+
-    (b.access_enabled?'<p style="color:var(--gold);font-size:0.82rem;margin-top:4px">'+(isAdmin||isBookUnlocked(b.id)?'Полный доступ открыт':(freePreviewCount(b.id)?'Первые '+Math.min(freePreviewCount(b.id),getChapters(b.id).filter(c=>!isScheduled(c)).length)+' гл. бесплатно · далее полный доступ':'🔒 Главы закрыты кодом доступа'))+'</p>':'')+
+    (b.access_enabled?'<p style="color:var(--gold);font-size:0.82rem;margin-top:4px">'+(isAdmin||isBookUnlocked(b.id)?(isAdmin||hasPermanentBookAccess(b.id)?'Полный доступ открыт':'Доступ по коду · до смены кода'):(freePreviewCount(b.id)?'Первые '+Math.min(freePreviewCount(b.id),getChapters(b.id).filter(c=>!isScheduled(c)).length)+' гл. бесплатно · далее полный доступ':'🔒 Главы закрыты кодом доступа'))+'</p>':'')+
     shopBookLinks(b)+
     (!isAdmin&&!isBookUnlocked(b.id)&&freePreviewCount(b.id)>0&&firstLockedChapter(b.id)>=0?'<div style="margin-top:12px">'+previewPurchaseButton(b.id,firstLockedChapter(b.id),b.price?'Открыть все главы · '+Number(b.price).toLocaleString('ru-RU')+' ₽':'Открыть все главы')+'</div>':'')+
     '<div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:10px">'+continueBtn(b.id,'btn-plain filled')+(currentUser?subBtn(b.id):'')+
@@ -1700,7 +1719,7 @@ async function _openChapterInner(bookId,chapIdx){
   catch(e){_rpc={data:null,error:{message:e?.message||'Ошибка подключения'}};}
   if(request!==_chapterRequest||readerUid!==(currentUser?.uid||null))return;
   const chErr=_rpc.error; const chFull=Array.isArray(_rpc.data)?_rpc.data[0]:_rpc.data;
-  if((chErr&&/no_access/.test(chErr.message||''))||(chFull&&chFull.text==='__NO_ACCESS__')){ try{const u=getUnlockedBooks();delete u[String(bookId)];localStorage.setItem(accessStorageKey('_unlockedBooks'),JSON.stringify(u));}catch(_){} requireBookAccess(bookId,()=>openChapter(bookId,chapIdx)); return; }
+  if((chErr&&/no_access/.test(chErr.message||''))||(chFull&&chFull.text==='__NO_ACCESS__')){ forgetBookCode(bookId);requireBookAccess(bookId,()=>openChapter(bookId,chapIdx));showMsg(document.getElementById('access-msg'),'Доступ не подтверждён. Введите актуальный код.','error');return; }
   if(chErr){
     console.error('chapter text load error:', chErr);
     // Если RLS блокирует — предлагаем войти, иначе показываем ошибку
@@ -1794,6 +1813,40 @@ async function _openChapterInner(bookId,chapIdx){
 let _appReady=false;
 // ═══ ЗАКЛАДКА НА АБЗАЦЕ ═══
 let _posChapter=null, _posTimer=null, _posDbTimer=null, _posRestoring=false;
+let _accessRecheckBusy=false;
+async function recheckCurrentReadingAccess(){
+  if(_accessRecheckBusy||document.hidden||navigator.onLine===false)return;
+  const reading=document.getElementById('page-chapter')?.classList.contains('active');
+  const onBook=document.getElementById('page-book')?.classList.contains('active');
+  if(!reading&&!onBook)return;
+  const bookId=currentBookId,idx=currentChapIdx,uid=currentUser?.uid||null,request=_chapterRequest,pos=_posChapter;
+  const book=getData('books',[]).find(b=>String(b.id)===String(bookId));
+  if(!book?.access_enabled||currentUser?.role==='admin'||(reading&&(!pos||isFreePreviewChapter(bookId,idx)))||(!reading&&!isBookUnlocked(bookId)))return;
+  _accessRecheckBusy=true;
+  try{
+    const r=await sb.rpc('check_reading_access',{p_book_id:Number(bookId),p_code:getBookCode(bookId)});
+    if(r.error||r.data!==false||uid!==(currentUser?.uid||null)||request!==_chapterRequest||String(currentBookId)!==String(bookId))return;
+    if(reading&&(!document.getElementById('page-chapter')?.classList.contains('active')||_posChapter!==pos))return;
+    if(!reading&&!document.getElementById('page-book')?.classList.contains('active'))return;
+    forgetBookCode(bookId);
+    if(hasPermanentBookAccess(bookId))_cache['access']=(_cache['access']||[]).filter(id=>String(id)!==String(bookId));
+    if(reading){
+      flushReadPosition(true);
+      const content=document.getElementById('chapter-content');if(content){content.replaceChildren();content.style.backgroundImage='';}
+      document.getElementById('chapter-nav')?.replaceChildren();
+      _navStack.length=0;_navStack.push({type:'main'});
+      showPageRaw('book');
+      try{history.replaceState({page:'book',bookId},'',bookUrl(bookId));}catch(_){}
+    }
+    renderBookHeader(book);renderChaptersList(bookId);
+    if(reading){requireBookAccess(bookId,()=>openChapter(bookId,idx));showMsg(document.getElementById('access-msg'),'Срок действия кода закончился. Введите актуальный код.','error');}
+  }catch(_){/* A network failure is not a confirmed revocation. */}
+  finally{_accessRecheckBusy=false;}
+}
+setInterval(recheckCurrentReadingAccess,60000);
+window.addEventListener('focus',recheckCurrentReadingAccess);
+window.addEventListener('online',recheckCurrentReadingAccess);
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)recheckCurrentReadingAccess();});
 function _posStore(){return readerLocalMap('_readPos');}
 function readAnchor(bookId,chId){
   const local=_posStore()[bookId];

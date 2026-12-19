@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-12-16",
+  "generated_at": "2026-12-19",
   "books": [
     {
       "id": 1,
@@ -305,9 +305,9 @@
       "translator": null,
       "badge": "СЛЭШ",
       "genre": "Романтика · Уся · Перерождение · Древность",
-      "access_enabled": true,
-      "price": 205,
-      "free_chapters": 10
+      "access_enabled": false,
+      "price": "205",
+      "free_chapters": 0
     },
     {
       "id": 29,
@@ -317,7 +317,7 @@
       "badge": "СЛЭШ",
       "genre": "Даньмэй · Романтика · Комедия",
       "access_enabled": true,
-      "price": 250,
+      "price": "250",
       "free_chapters": 10
     },
     {
@@ -339,7 +339,7 @@
       "badge": "СЛЭШ",
       "genre": "даньмэй · альтернативная история · военная проза · романтика",
       "access_enabled": true,
-      "price": 264,
+      "price": "264",
       "free_chapters": 11
     },
     {
@@ -350,7 +350,7 @@
       "badge": "СЛЭШ",
       "genre": "Даньмэй · Романтика · Комедия · Фантастика · Голографическая MMORPG",
       "access_enabled": true,
-      "price": 263,
+      "price": "263",
       "free_chapters": 10
     },
     {
@@ -361,8 +361,19 @@
       "badge": "СЛЭШ",
       "genre": "Мистический триллер · Хоррор · Детектив",
       "access_enabled": true,
-      "price": 303,
+      "price": "303",
       "free_chapters": 10
+    },
+    {
+      "id": 34,
+      "title": "«Яо-эр»",
+      "author": "Фэйтянь Е Сян",
+      "translator": null,
+      "badge": "СЛЭШ",
+      "genre": "Городская романтика · Повседневность · Даньмэй",
+      "access_enabled": true,
+      "price": "222",
+      "free_chapters": 9
     }
   ]
 }

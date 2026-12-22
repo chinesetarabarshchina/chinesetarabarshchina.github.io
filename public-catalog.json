@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-12-19",
+  "generated_at": "2026-12-23",
   "books": [
     {
       "id": 1,
@@ -374,6 +374,17 @@
       "access_enabled": true,
       "price": "222",
       "free_chapters": 9
+    },
+    {
+      "id": 35,
+      "title": "«Притворяющийся бетой вампир помечает всеми нелюбимого топ-альфу»",
+      "author": "Чжибилу",
+      "translator": "Magda Fall",
+      "badge": "",
+      "genre": "комедия драма фэнтези романтика школьная жизнь сверхъестественное яой",
+      "access_enabled": true,
+      "price": "304",
+      "free_chapters": 10
     }
   ]
 }

@@ -68,7 +68,34 @@ function _confirmAsync(msg, cb){
 // ═══ СОСТОЯНИЕ ════════════════════════════════
 const _cache={comments:{},users:{}};
 let currentUser=null, currentBookId=null, currentChapIdx=0;
-let _navAuthState='loading';
+let _navAuthState='loading', _authRetryBusy=false, _authRevision=0;
+function authFailure(message='Не удалось проверить аккаунт. Повторите проверку подключения.'){
+  if(currentUser)return;
+  _navAuthState='error';renderNav();
+  const btn=document.querySelector('#login-form .btn-plain.filled');
+  if(btn){btn.disabled=false;btn.textContent='Войти';}
+  const msg=document.getElementById('login-msg');
+  if(document.getElementById('auth-modal')?.classList.contains('active'))showMsg(msg,message,'error');
+}
+async function authDeadline(promise,ms=15000){
+  let timer;
+  try{return await Promise.race([promise,new Promise((_,reject)=>{timer=setTimeout(()=>reject(new Error('Таймаут подключения')),ms);})]);}
+  finally{clearTimeout(timer);}
+}
+async function retryAccountCheck(){
+  if(_authRetryBusy||currentUser)return;
+  _authRetryBusy=true;_navAuthState='loading';renderNav();
+  const revision=_authRevision;
+  try{
+    const {data,error}=await authDeadline(sb.auth.getSession());
+    if(error)throw error;
+    if(revision!==_authRevision)return;
+    const session=data?.session||null;
+    _liveAccessToken=session;
+    await handleAuthChange('RETRY_SESSION',session,++_authRevision);
+  }catch(e){if(!currentUser&&revision===_authRevision)authFailure();}
+  finally{_authRetryBusy=false;if(!currentUser&&_navAuthState==='loading')authFailure();}
+}
 let editingChapterId=null, editingBookId=null, editingBlogId=null;
 const _navStack=[];
 
@@ -197,12 +224,19 @@ function translatorCredit(b,compact=false){
   const nick=String(b?.translator||'').trim();
   return nick?'<div class="translator-credit'+(compact?' compact':'')+'"><span>Переводчик:</span> '+esc(nick)+'</div>':'';
 }
-function showLoadError(err){
+let _failedSiteParts=null;
+function showLoadError(err,parts=null){
   const el=document.getElementById('global-err');if(!el)return;
   const outdated=/permission denied|42501|PGRST20[245]/i.test(String(err));
-  const msg=document.createElement('span');msg.textContent=outdated?'Не удалось обновить оглавление. Обновите приложение.':'Не удалось обновить часть каталога. Сохранённые данные могут быть неактуальны.';
-  const retry=document.createElement('button');retry.type='button';retry.textContent=outdated?'Обновить приложение':'Повторить';retry.onclick=()=>outdated?window.refreshSiteApp():loadSiteData();
-  el.replaceChildren(msg,retry);el.style.display='flex';
+  const labels={books:'произведения',chapters:'оглавления',posts:'блог',texts:'тексты интерфейса'};
+  const names=parts?.map(p=>labels[p]).filter(Boolean).join(', ');
+  const msg=document.createElement('span');
+  msg.textContent=names?'Не удалось обновить: '+names+'. Сохранённые данные могут быть неактуальны.':'Не удалось обновить данные сайта. Проверьте подключение.';
+  if(outdated)msg.textContent+=' Возможно, требуется обновление приложения.';
+  const retry=document.createElement('button');retry.type='button';retry.textContent='Повторить';retry.onclick=()=>loadSiteData(true);
+  el.replaceChildren(msg,retry);
+  if(outdated){const update=document.createElement('button');update.type='button';update.textContent='Обновить приложение';update.onclick=()=>window.refreshSiteApp();el.appendChild(update);}
+  el.style.display='flex';
 }
 function hideLoadError(){ const el=document.getElementById('global-err'); if(el) el.style.display='none'; }
 let _firstLoad=true, _routed=false, _chapterCatalogStatus='loading';
@@ -241,9 +275,10 @@ async function shareChapter(bookId,chId,title){
   catch(_){ prompt('Скопируйте ссылку:',url); }
 }
 let _siteLoading=false;
-async function loadSiteData(){
+async function loadSiteData(retryOnly=false){
   if(_siteLoading)return;
   _siteLoading=true;
+  const targets=retryOnly&&_failedSiteParts?.length?new Set(_failedSiteParts):new Set(['books','chapters','posts','texts']);
   // Cached public metadata is displayed immediately, then refreshed.
   try {
     const cached = localStorage.getItem('_siteCache');
@@ -283,7 +318,7 @@ async function loadSiteData(){
             if(r.ok&&Array.isArray(d))return {data:d,error:null};
             return {data:null,error:String(d?.message||d?.error||('HTTP '+r.status)),status:r.status};
           };
-          const result=await Promise.race([request(),new Promise((_,reject)=>{timer=setTimeout(()=>{ctrl?.abort();reject(new Error('Таймаут подключения'));},attempt?10000:6000);})]);
+          const result=await Promise.race([request(),new Promise((_,reject)=>{timer=setTimeout(()=>{ctrl?.abort();reject(new Error('Таймаут подключения'));},attempt?16000:10000);})]);
           if(result.data)return result;
           lastErr=result.error;
           if(result.status>=400&&result.status<500&&![408,429].includes(result.status))break;
@@ -305,27 +340,25 @@ async function loadSiteData(){
       return {data:null,error:'Список глав слишком большой'};
     };
 
-    const booksP = (async()=>{
-      const res=await safeFetch(SUPABASE_URL+'/rest/v1/books?select='+BOOK_COLS+'&order=id');
-      // Migration is installed. Never silently discard lock/preview metadata.
-      return res;
-    })();
+    const skip={data:null,error:null,skipped:true};
+    const booksP=targets.has('books')?safeFetch(SUPABASE_URL+'/rest/v1/books?select='+BOOK_COLS+'&order=id'):Promise.resolve(skip);
     // книги отрисовываем, как только пришли — не ждём главы и блог
     booksP.then(res=>{
-      if(res.data){ _cache['books']=res.data; renderWorksGrid(); hideLoadError(); if(_firstLoad){ _firstLoad=false; hideLoading(); } tryInitialBookRoute(false); }
+      if(res.data){ _cache['books']=res.data; renderWorksGrid(); if(_firstLoad){ _firstLoad=false; hideLoading(); } tryInitialBookRoute(false); }
     });
     const [booksRes, chaptersRes, postsRes, textsRes] = await Promise.all([
       booksP,
-      fetchAllChapters(),
-      safeFetch(SUPABASE_URL+'/rest/v1/blog_posts?select=*&order=id.desc'),
-      safeFetch(SUPABASE_URL+'/rest/v1/site_texts?select=*&limit=1'),
+      targets.has('chapters')?fetchAllChapters():Promise.resolve(skip),
+      targets.has('posts')?safeFetch(SUPABASE_URL+'/rest/v1/blog_posts?select=*&order=id.desc'):Promise.resolve(skip),
+      targets.has('texts')?safeFetch(SUPABASE_URL+'/rest/v1/site_texts?select=*&limit=1'):Promise.resolve(skip),
     ]);
-    const failed=[booksRes,chaptersRes,postsRes,textsRes].find(x=>x.error);
-    if(failed)showLoadError(failed.error);else hideLoadError();
+    const results={books:booksRes,chapters:chaptersRes,posts:postsRes,texts:textsRes};
+    _failedSiteParts=Object.keys(results).filter(k=>results[k].error);
+    if(_failedSiteParts.length)showLoadError(_failedSiteParts.map(k=>results[k].error).join('; '),_failedSiteParts);else hideLoadError();
     if(booksRes.error&&(!getData('books',[]).length||(/^#\/book\/(\d+)/.test(location.hash)&&!getData('books',[]).some(b=>String(b.id)===location.hash.match(/^#\/book\/(\d+)/)[1])))){
       try{
         const r=await fetch('public-catalog.json',{cache:'no-cache'});
-        if(r.ok){const snapshot=await r.json();if(Array.isArray(snapshot.books)){const byId=new Map(getData('books',[]).map(b=>[String(b.id),b]));for(const b of snapshot.books){if(!byId.has(String(b.id)))byId.set(String(b.id),publicBookMeta(b));}_cache['books']=Array.from(byId.values());showLoadError('Показан резервный каталог. Чтение требует подключения.');}}
+        if(r.ok){const snapshot=await r.json();if(Array.isArray(snapshot.books)){const byId=new Map(getData('books',[]).map(b=>[String(b.id),b]));for(const b of snapshot.books){if(!byId.has(String(b.id)))byId.set(String(b.id),publicBookMeta(b));}_cache['books']=Array.from(byId.values());showLoadError('Показан резервный каталог. Чтение требует подключения.',_failedSiteParts);}}
       }catch(_){}
     }
 
@@ -336,7 +369,7 @@ async function loadSiteData(){
       console.error('❌ books load error:', booksRes.error, '— проверь RLS политики в Supabase!');
     }
 
-    _chapterCatalogStatus=chaptersRes.data?'ready':'error';
+    if(!chaptersRes.skipped)_chapterCatalogStatus=chaptersRes.data?'ready':'error';
     if(chaptersRes.data) {
       _cache['chapters'] = chaptersRes.data;
     } else if(chaptersRes.error) {
@@ -354,7 +387,7 @@ async function loadSiteData(){
       for(const key of Object.keys(SITE_TEXT_DEFAULTS))_cache[key]=typeof textsData[key]==='string'&&textsData[key].trim()?textsData[key]:SITE_TEXT_DEFAULTS[key];
     }
 
-    if(booksRes.data&&chaptersRes.data)try{ localStorage.setItem('_siteCache', JSON.stringify({
+    if(!booksRes.error&&!chaptersRes.error&&getData('books',[]).length&&_chapterCatalogStatus==='ready')try{ localStorage.setItem('_siteCache', JSON.stringify({
       books:_cache['books']||[], chapters:_cache['chapters']||[], blog_posts:_cache['blog_posts']||[],
       copy_version:2,home_quote:siteText('home_quote'),home_desc:siteText('home_desc'),
       about_p1:siteText('about_p1'),about_p2:siteText('about_p2'),about_genres:siteText('about_genres')
@@ -370,7 +403,8 @@ async function loadSiteData(){
       renderChaptersList(currentBookId);
     }
   } catch(err){
-    _chapterCatalogStatus='error';
+    _failedSiteParts=Array.from(targets);
+    if(targets.has('chapters'))_chapterCatalogStatus='error';
     console.error('Supabase load error:', err);
     showLoadError(err?.message||'Ошибка подключения');
   } finally { _siteLoading=false; }
@@ -445,18 +479,9 @@ async function doLogin(){
   const btn=document.querySelector('#login-form .btn-plain.filled');
   if(btn){btn.disabled=true;btn.textContent='Входим...';}
   msg.innerHTML='';
-  let success=false;
   try{
-    const signIn=()=>Promise.race([
-      sb.auth.signInWithPassword({email, password:pass}),
-      new Promise(res=>setTimeout(()=>res({error:{message:'__timeout'}}),10000))
-    ]);
-    let {error} = await signIn();
-    if(error && error.message==='__timeout'){
-      clearStoredSession();
-      ({error} = await signIn());
-      if(error && error.message==='__timeout') error={message:'Сервер не отвечает. Обновите страницу и попробуйте снова.'};
-    }
+    // Do not clear the stored session or launch a second password request on timeout.
+    const {error} = await authDeadline(sb.auth.signInWithPassword({email,password:pass}),20000);
     if(error){
       console.error('login error:', error);
       let msg_text = 'Ошибка: '+error.message;
@@ -466,12 +491,11 @@ async function doLogin(){
       showMsg(msg, msg_text, 'error');
     } else {
       // Успех — кнопку не сбрасываем, модал закроется через onAuthStateChange
-      success=true;
-      msg.innerHTML='<div class="msg success">✓ Вход выполнен! Загрузка...</div>';
+      if(!currentUser)msg.innerHTML='<div class="msg success">✓ Вход выполнен! Загрузка...</div>';
     }
-  }finally{
-    // Разблокируем кнопку только при ошибке; при успехе модал сам закроется
-    if(!success && btn){btn.disabled=false;btn.textContent='Войти';}
+  }catch(e){showMsg(msg,'Не удалось завершить вход. Проверьте подключение и повторите проверку аккаунта.','error');}
+  finally{
+    if(btn){btn.disabled=false;btn.textContent='Войти';}
   }
 }
 async function doForgotPassword(){
@@ -546,9 +570,10 @@ sb.auth.onAuthStateChange((event, session) => {
   if(event==='SIGNED_OUT'||session?.user?.id)window.OfflineLibrary?.invalidate(session?.user?.id||null);
   setTimeout(()=>dmAuthChanged(dmIdentity()),0);
   // ВАЖНО: никаких await к Supabase прямо в колбэке — иначе вход/выход зависают навсегда
-  setTimeout(()=>{ handleAuthChange(event, session).catch(e=>console.error('auth handler:',e)); }, 0);
+  const revision=++_authRevision;
+  setTimeout(()=>{if(revision===_authRevision)handleAuthChange(event,session,revision).catch(()=>{if(revision===_authRevision)authFailure();});},0);
 });
-async function handleAuthChange(event, session){
+async function handleAuthChange(event, session, revision=_authRevision){
   // PASSWORD_RECOVERY — сохраняем токен в памяти для doResetPassword
   if(event === 'PASSWORD_RECOVERY') {
     if(session && session.access_token){
@@ -559,7 +584,7 @@ async function handleAuthChange(event, session){
     return;
   }
   // TOKEN_REFRESHED — токен обновился, просто обновляем uid в currentUser чтобы запросы не падали
-  if(event === 'TOKEN_REFRESHED') {
+  if(event === 'TOKEN_REFRESHED'||event === 'MFA_CHALLENGE_VERIFIED') {
     if(session?.user?.id===currentUser?.uid)return;
     // A changed identity needs the full profile reload, not a UID mutation.
   }
@@ -576,16 +601,24 @@ async function handleAuthChange(event, session){
       _navAuthState='loading';renderSaved();renderNav();showAdminBars(false);
       if(['chapter','admin','profile','forum-thread'].some(p=>document.getElementById('page-'+p)?.classList.contains('active')))showPageRaw('main');
     }
-    let {data:profile,error:profileError} = await sb.from('users').select('*').eq('id', u.id).maybeSingle();
-    if(_liveAccessToken?.user?.id!==u.id)return;
-    if(profileError){if(!currentUser){_navAuthState='error';renderNav();} _alert('Не удалось загрузить профиль. Проверьте подключение и повторите вход.');return;}
+    const readProfile=async()=>{
+      const ctrl=new AbortController(),timer=setTimeout(()=>ctrl.abort(),15000);
+      try{return await sb.from('users').select('*').eq('id',u.id).abortSignal(ctrl.signal).maybeSingle();}
+      finally{clearTimeout(timer);}
+    };
+    let {data:profile,error:profileError}=await readProfile();
+    if(revision!==_authRevision||_liveAccessToken?.user?.id!==u.id)return;
+    if(profileError){authFailure('Не удалось загрузить профиль. Повторите проверку аккаунта.');return;}
     // Если профиля нет — создаём (первый вход после регистрации)
     if(!profile){
       const nick = u.user_metadata?.nickname || (u.app_metadata?.provider==='google' ? 'Читатель'+String(u.id).slice(0,4) : u.email.split('@')[0]);
-      await sb.from('users').upsert({id:u.id, email:u.email, nickname:nick, role:'user', banned:false});
-      const res = await sb.from('users').select('*').eq('id', u.id).maybeSingle();
-      if(_liveAccessToken?.user?.id!==u.id)return;
-      if(res.error||!res.data){if(!currentUser){_navAuthState='error';renderNav();} _alert('Не удалось загрузить профиль. Повторите вход.');return;}
+      // Never overwrite an existing profile (especially its role) during a concurrent login.
+      const created=await authDeadline(sb.from('users').upsert({id:u.id,email:u.email,nickname:nick,role:'user',banned:false},{onConflict:'id',ignoreDuplicates:true}));
+      if(revision!==_authRevision||_liveAccessToken?.user?.id!==u.id)return;
+      if(created.error){authFailure('Не удалось создать профиль. Повторите проверку аккаунта.');return;}
+      const res=await readProfile();
+      if(revision!==_authRevision||_liveAccessToken?.user?.id!==u.id)return;
+      if(res.error||!res.data){authFailure('Не удалось загрузить профиль. Повторите проверку аккаунта.');return;}
       profile = res.data;
     }
     if(profile && profile.banned){ await sb.auth.signOut(); _alert('Ваш аккаунт заблокирован.'); return; }
@@ -748,7 +781,7 @@ async function renderAdminMfa(){
   enroll.style.display='none';
   status.textContent='Проверка двухфакторной защиты…';
   try{
-    const [factors,assurance]=await Promise.all([sb.auth.mfa.listFactors(),sb.auth.mfa.getAuthenticatorAssuranceLevel()]);
+    const [factors,assurance]=await authDeadline(Promise.all([sb.auth.mfa.listFactors(),sb.auth.mfa.getAuthenticatorAssuranceLevel()]));
     if(!currentUser||currentUser.uid!==uid)return;
     if(factors.error||assurance.error)throw new Error('Не удалось проверить двухфакторную защиту');
     const verified=(factors.data?.totp||[]).find(x=>x.status==='verified');
@@ -764,7 +797,12 @@ async function renderAdminMfa(){
       status.textContent='Двухфакторная защита ещё не настроена. Рекомендуется подключить её для административного аккаунта.';
       enroll.style.display='';
     }
-  }catch(e){status.textContent='Не удалось проверить настройку защиты. Обновите страницу.';}
+  }catch(e){
+    if(!ownProfileSession(uid))return;
+    status.textContent='Не удалось проверить настройку защиты. ';
+    const retry=document.createElement('button');retry.type='button';retry.className='btn-plain';retry.textContent='Повторить';retry.onclick=()=>renderAdminMfa();
+    status.appendChild(retry);
+  }
 }
 async function enrollAdminMfa(){
   if(!currentUser||currentUser.role!=='admin')return;
@@ -1307,7 +1345,7 @@ function renderBookHeader(b){
     shopBookLinks(b)+
     (!isAdmin&&!isBookUnlocked(b.id)&&freePreviewCount(b.id)>0&&firstLockedChapter(b.id)>=0?'<div style="margin-top:12px">'+previewPurchaseButton(b.id,firstLockedChapter(b.id),b.price?'Открыть все главы · '+Number(b.price).toLocaleString('ru-RU')+' ₽':'Открыть все главы')+'</div>':'')+
     '<div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:10px">'+continueBtn(b.id,'btn-plain filled')+(currentUser?subBtn(b.id):'')+
-    (isAdmin?'<button class="btn-plain" onclick="showPage(\'admin\');initAdminPage();switchAdminTab(\'chapters\')">+ Добавить главу</button>':'')+'</div>'+
+    (isAdmin?'<button class="btn-plain" onclick="initAdminPage(\'chapters\')">+ Добавить главу</button>':'')+'</div>'+
     '<div style="margin-top:14px;display:flex;gap:8px;flex-wrap:wrap;align-items:center"><button type="button" class="btn-plain" id="offline-save-btn" onclick="saveOfflineBook('+Number(b.id)+')">↓ Сохранить офлайн</button><a class="btn-plain" href="offline.html">Офлайн-библиотека</a></div><p id="offline-save-status" role="status" aria-live="polite" style="font-size:.9rem;color:var(--muted)"></p>'+
     '<input type="text" id="chapters-search" placeholder="Поиск главы по названию или номеру…" value="'+esc(_chList.q||'')+'" oninput="chSearch(this.value)" style="width:100%;margin-top:22px;background:var(--form-bg);border:1px solid var(--divider);padding:10px 14px;font-family:\'EB Garamond\',serif;font-size:1rem;color:var(--ink);outline:none">';
 }
@@ -2016,7 +2054,7 @@ function renderNav(){
   let h='',hm='';
   if(!currentUser&&_navAuthState!=='ready'){
     const pending=_navAuthState==='error'
-      ? '<button type="button" class="btn-auth" onclick="location.reload()" title="Не удалось проверить аккаунт">Повторить вход</button>'
+      ? '<button type="button" class="btn-auth" onclick="retryAccountCheck()" title="Повторить проверку сессии">Повторить проверку</button><button type="button" class="btn-auth primary" onclick="openAuthModal(\'login\')">Войти</button>'
       : '<span class="nav-auth-pending" role="status">Проверяем аккаунт…</span>';
     h=tb+pending;hm=tbm+pending;
   } else if(!currentUser){
@@ -2026,7 +2064,7 @@ function renderNav(){
       '<button class="btn-auth primary" onclick="openAuthModal(\'register\');closeBurger()">Рег.</button>';
   } else {
     const av=safeImg(currentUser.avatar)?'<img src="'+safeImg(currentUser.avatar)+'">':esc((currentUser.nickname||currentUser.email||'?')[0].toUpperCase());
-    const adm=currentUser.role==='admin'?'<button class="btn-auth gold-btn" onclick="showPage(\'admin\');initAdminPage()">Админ</button>':'';
+    const adm=currentUser.role==='admin'?'<button class="btn-auth gold-btn" onclick="initAdminPage()">Админ</button>':'';
 
     const stats='<button type="button" class="btn-auth nav-icon-btn" onclick="closeBurger();openStatsModal()" title="Статистика" aria-label="Статистика"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 19V5M4 19h16M8 15v-4M13 15V7M18 15v-7"/></svg></button>';
     const chip='<button type="button" class="user-chip" title="Мой профиль" aria-label="Мой профиль" onclick="showPage(\'profile\');renderProfile();closeBurger()">'+
@@ -2311,7 +2349,7 @@ async function saveEditText(s){
   applyTexts();showMsg(msgEl,'Сохранено!','success');
 }
 function closeTextEditModal(){ document.getElementById('text-edit-modal').classList.remove('active'); }
-function openAddBlogPost(){ showPage('admin'); initAdminPage(); switchAdminTab('blog'); }
+function openAddBlogPost(){initAdminPage('blog');}
 
 // ═══ ADMIN ════════════════════════════════════
 function showAdminBars(on){
@@ -2415,12 +2453,19 @@ async function testSupabaseConnection(){
     _resetTestConnection(testBtn);
   }
 }
-async function initAdminPage(){
+async function initAdminPage(tab){
   if(!currentUser||currentUser.role!=='admin'){showPage('main');return;}
-  const {data:allowed,error}=await sb.rpc('is_admin');
-  if(error||allowed!==true){showPage('profile');renderProfile();_alert('Подтвердите двухфакторный вход для доступа к админке.');return;}
+  const uid=currentUser.uid;
+  let result;
+  try{result=await authDeadline(sb.rpc('is_admin'));}
+  catch(e){result={error:e};}
+  if(!ownProfileSession(uid))return;
+  if(result.error){showPage('profile');renderProfile();_alert('Не удалось проверить права администратора. Проверьте соединение и повторите открытие админки.');return;}
+  if(result.data!==true){showPage('profile');renderProfile();_alert('Для управления сайтом требуется подтверждённая двухфакторная сессия.');return;}
+  showPage('admin');
   populateAdminBookSelect(); renderAdminChapters(); renderAdminBooks();
   renderAdminBlogList(); renderAdminComments(); renderAdminUsers(); loadAdminTexts(); renderAdminTypos();
+  if(tab)switchAdminTab(tab);
 }
 function switchAdminTab(tab){
   ['chapters','books','blog','texts','comments','users','typos','leak','revisions','sales','promos','translators'].forEach((t,i)=>{
@@ -2800,7 +2845,7 @@ function adminEditBookForm(id){
   editingBookId=id;
   document.getElementById('btn-cancel-book-edit').style.display='';
   document.getElementById('editing-book-label').textContent='Редактирование: «'+b.title+'»';
-  showPage('admin'); initAdminPage(); switchAdminTab('books'); window.scrollTo(0,0);
+  initAdminPage('books');
 }
 function adminCancelBookEdit(){
   editingBookId=null;
@@ -2860,7 +2905,7 @@ function adminEditBlogForm(id){
   editingBlogId=id;
   document.getElementById('btn-cancel-blog-edit').style.display='';
   document.getElementById('editing-blog-label').textContent='Редактирование: «'+p.title+'»';
-  showPage('admin'); initAdminPage(); switchAdminTab('blog'); window.scrollTo(0,0);
+  initAdminPage('blog');
 }
 function adminCancelBlogEdit(){
   editingBlogId=null;
@@ -3281,7 +3326,7 @@ onSiteDomReady(()=>{
   try{history.scrollRestoration='manual';history.replaceState({page:'main'},'');}catch(_){}
   loadSiteData();
   renderNav();
-  setTimeout(()=>{if(!currentUser&&_navAuthState==='loading'){_navAuthState='error';renderNav();}},10000);
+  setTimeout(()=>{if(!currentUser&&_navAuthState==='loading'&&!_authRetryBusy)authFailure();},20000);
   renderForumThreads();
   setTimeout(()=>{ _appReady = true; }, 300);
   checkAuthAction();

@@ -1135,8 +1135,24 @@ async function adminFindLeaker(){
   }
   out.innerHTML='<p>Текст скопирован из аккаунта:</p>'+html;
 }
+// Paid text is isolated from ordinary page CSS/DOM. This is friction, not DRM.
+const protectedParagraphs=new WeakMap();
+function paragraphTextRoot(p){return protectedParagraphs.get(p)||p;}
+function renderChapterBody(content,imgHtml,chapterHtml,protect){
+  if(!protect||!Element.prototype.attachShadow){content.innerHTML=imgHtml+chapterHtml;return;}
+  const template=document.createElement('template');template.innerHTML=imgHtml+chapterHtml;
+  for(const p of template.content.querySelectorAll('p[data-p]')){
+    const host=document.createElement('span'),root=host.attachShadow({mode:'closed'});
+    const style=document.createElement('style');
+    style.textContent=':host{display:inline!important} .protected-ink,.protected-ink *{-webkit-user-select:none!important;user-select:none!important;-webkit-touch-callout:none!important} mark[data-note-color]{color:inherit;border-radius:2px;box-decoration-break:clone;-webkit-box-decoration-break:clone} mark[data-note-color=gold]{background:#e8c65c85} mark[data-note-color=rose]{background:#f58aa58a} mark[data-note-color=mint]{background:#80c8a58f} mark[data-note-color=blue]{background:#79b8e88a} @media print{.protected-ink{display:none!important}}';
+    const ink=document.createElement('span');ink.className='protected-ink';ink.append(...p.childNodes);
+    for(const event of ['copy','cut','dragstart','contextmenu','selectstart'])root.addEventListener(event,e=>e.preventDefault(),true);
+    root.append(style,ink);protectedParagraphs.set(p,ink);p.append(host);
+  }
+  content.replaceChildren(template.content);
+}
 // запрет копирования в платных главах
-['copy','cut','dragstart'].forEach(ev=>document.addEventListener(ev,e=>{
+['copy','cut','dragstart','contextmenu','selectstart'].forEach(ev=>document.addEventListener(ev,e=>{
   const c=document.querySelector('#chapter-content.protected'),s=window.getSelection();if(c&&(e.target?.closest?.('#chapter-content.protected')||(s?.anchorNode&&c.contains(s.anchorNode)))) e.preventDefault();
 },true));
 document.addEventListener('keydown',e=>{
@@ -1616,7 +1632,7 @@ function onNoteHash(s){let h=2166136261;for(let i=0;i<s.length;i++){h^=s.charCod
 function onlineNotesReset(){
  ++onlineNoteEpoch;onlineNoteState=null;onlineNotePending=null;
  for(const id of ['online-note-editor','online-notes-panel']){const el=onNoteEl(id);if(el){el.hidden=true;delete el.dataset.editing;el.replaceChildren();}}
- const c=onNoteEl('chapter-content');if(c){for(const m of c.querySelectorAll('mark[data-note-color]'))m.replaceWith(...m.childNodes);c.normalize();}
+ const c=onNoteEl('chapter-content');if(c){for(const p of c.querySelectorAll('p[data-p]')){const t=paragraphTextRoot(p);for(const m of t.querySelectorAll('mark[data-note-color]'))m.replaceWith(...m.childNodes);t.normalize();}}
 }
 function onlineNoteValid(st){return st&&onlineNoteState===st&&st.epoch===onlineNoteEpoch&&st.uid===(currentUser?.uid||null)&&document.getElementById('page-chapter')?.classList.contains('active')&&String(_posChapter?.chId)===st.chapter;}
 function onlineNoteAuth(el){el.replaceChildren(onNoteNode('h3','Личные заметки'),onNoteNode('p','Войдите или зарегистрируйтесь, чтобы сохранять выделения и заметки в своём аккаунте и открывать их с другого устройства.'));const a=onNoteNode('div',null,'reader-actions');a.append(onNoteButton('Войти',()=>openAuthModal('login'),true),onNoteButton('Регистрация',()=>openAuthModal('register')));el.append(a);}
@@ -1632,11 +1648,11 @@ function onlineNoteSelection(){
 function onlineNotePaint(st){
  if(!onlineNoteValid(st))return;
  const c=onNoteEl('chapter-content');
- const marks=[...c.querySelectorAll('mark[data-note-color]')];for(const m of marks)m.replaceWith(...m.childNodes);if(marks.length)c.normalize();
  for(const p of c.querySelectorAll('p[data-p]')){
-  const txt=p.textContent,hash=onNoteHash(txt),rows=st.rows.filter(n=>n.paragraph===Number(p.dataset.p)&&n.text_hash===hash&&n.end_offset<=txt.length);
+  const t=paragraphTextRoot(p),marks=[...t.querySelectorAll('mark[data-note-color]')];for(const m of marks)m.replaceWith(...m.childNodes);if(marks.length)t.normalize();
+  const txt=t.textContent,hash=onNoteHash(txt),rows=st.rows.filter(n=>n.paragraph===Number(p.dataset.p)&&n.text_hash===hash&&n.end_offset<=txt.length);
   if(!rows.length)continue;
-  const w=document.createTreeWalker(p,NodeFilter.SHOW_TEXT);let n,offset=0,parts=[];while(n=w.nextNode()){parts.push([n,offset]);offset+=n.length;}
+  const w=document.createTreeWalker(t,NodeFilter.SHOW_TEXT);let n,offset=0,parts=[];while(n=w.nextNode()){parts.push([n,offset]);offset+=n.length;}
   for(const [t,o] of parts){const end=o+t.length,match=rows.filter(x=>x.start_offset<end&&x.end_offset>o);if(!match.length)continue;
    const cuts=[0,t.length];for(const x of match)cuts.push(Math.max(0,x.start_offset-o),Math.min(t.length,x.end_offset-o));const points=[...new Set(cuts)].sort((a,b)=>a-b),f=document.createDocumentFragment();
    for(let i=0;i<points.length-1;i++){const a=points[i],b=points[i+1],x=match.find(v=>v.start_offset<=o+a&&v.end_offset>=o+b);const text=t.data.slice(a,b);if(x){const m=onNoteNode('mark',text);m.dataset.noteColor=x.color;f.append(m);}else f.append(document.createTextNode(text));}t.replaceWith(f);
@@ -1650,8 +1666,8 @@ function onlineNoteList(st){
  if(st.error)panel.append(onNoteNode('p','Не удалось загрузить заметки. Проверьте интернет.'),onNoteButton('Повторить',()=>onlineNoteLoad(st)));
  else if(!st.rows.length)panel.append(onNoteNode('p','В этой главе пока нет заметок.'));
  for(const n of st.rows){
-  const row=onNoteNode('div',null,'online-note-row'),p=onNoteEl('chapter-content').querySelector('p[data-p="'+n.paragraph+'"]'),valid=p&&onNoteHash(p.textContent)===n.text_hash;
-  const text=valid?p.textContent.slice(n.start_offset,Math.min(n.end_offset,n.start_offset+180)):null;
+  const row=onNoteNode('div',null,'online-note-row'),p=onNoteEl('chapter-content').querySelector('p[data-p="'+n.paragraph+'"]'),valid=p&&onNoteHash(paragraphTextRoot(p).textContent)===n.text_hash;
+  const text=valid?paragraphTextRoot(p).textContent.slice(n.start_offset,Math.min(n.end_offset,n.start_offset+180)):null;
   row.append(onNoteNode('p',text?'«'+text+'»':'Фрагмент изменён в новой редакции главы.'),onNoteNode('p',n.note||'Выделение без заметки'));
   const actions=onNoteNode('div',null,'reader-actions');
   if(valid)actions.append(onNoteButton('К фрагменту',()=>{panel.hidden=true;const pg=setupOnlinePager();if(pg?.isEnabled())pg.restore(n.paragraph,0);else p.scrollIntoView({block:'center',behavior:'smooth'});}));
@@ -1751,7 +1767,7 @@ async function _openChapterInner(bookId,chapIdx){
   onlinePager?.mode(false);
 
   // Загружаем полный текст главы (доступно всем — anon RLS должна разрешать SELECT)
-  document.getElementById('chapter-content').innerHTML='<p style="color:var(--muted)">Загрузка...</p>';
+  const loadingBody=document.getElementById('chapter-content');loadingBody.classList.remove('protected');loadingBody.style.backgroundImage='';loadingBody.innerHTML='<p style="color:var(--muted)">Загрузка...</p>';
   let _rpc;
   try{_rpc=await sb.rpc('get_chapter_text',{p_chapter_id:String(ch.id),p_code:getBookCode(bookId)});}
   catch(e){_rpc={data:null,error:{message:e?.message||'Ошибка подключения'}};}
@@ -1818,7 +1834,7 @@ async function _openChapterInner(bookId,chapIdx){
     const _svg='<svg xmlns="http://www.w3.org/2000/svg" width="320" height="200"><text x="10" y="120" transform="rotate(-20 160 100)" font-family="sans-serif" font-size="13" fill="rgba(120,90,60,0.07)">'+_e+'</text></svg>';
     _cc.style.backgroundImage='url("data:image/svg+xml;utf8,'+encodeURIComponent(_svg)+'")';
   } else _cc.style.backgroundImage='';
-  document.getElementById('chapter-content').innerHTML=imgHtml+chapterHtml;
+  renderChapterBody(_cc,imgHtml,chapterHtml,_protect);
   // ≈ время чтения (≈180 слов/мин)
   const words=(fullText.match(/\S+/g)||[]).length;
   const rt=document.getElementById('ch-readtime');
@@ -1976,7 +1992,7 @@ function jumpToSection(target,animate=false){
 for(const type of ['touchstart','wheel','pointerdown','keydown'])window.addEventListener(type,cancelSectionJump,{passive:true,capture:true});
 function showPageRaw(name,options={}){
   cancelSectionJump();
-  if(name!=='chapter'){onlineNotesReset();flushReadPosition(true);onlinePager?.mode(false);++_chapterRequest;++_commentsLoadId;++_reactionLoadId;_reactChapterId=null;_posChapter=null;clearTimeout(_posTimer);}
+  if(name!=='chapter'){onlineNotesReset();flushReadPosition(true);onlinePager?.mode(false);const body=document.getElementById('chapter-content');if(body?.classList.contains('protected')){body.replaceChildren();body.classList.remove('protected');body.style.backgroundImage='';}++_chapterRequest;++_commentsLoadId;++_reactionLoadId;_reactChapterId=null;_posChapter=null;clearTimeout(_posTimer);}
   if(name!=='forum-thread'){++_forumLoadId;unsubForumPosts();_currentThreadId=null;_forumAttachFiles.reply=[];}
   if(name!=='profile'){resetProfilePasswordForm();resetAdminMfaSetup();const w=document.getElementById('translator-workspace');if(w){w.hidden=true;w.replaceChildren();}}
   if(name!=='admin')clearExtendedAdmin();

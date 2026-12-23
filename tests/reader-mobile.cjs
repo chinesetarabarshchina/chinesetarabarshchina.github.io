@@ -68,6 +68,22 @@ async function onlineControls(browser,label,origin){
  assert.equal(await page.locator('#online-notes-panel script').count(),0);
  await page.locator('#online-notes-panel').getByRole('button',{name:'Изменить'}).click();await page.getByRole('textbox',{name:'Текст заметки'}).fill('Изменено');await page.locator('#online-note-editor').getByRole('button',{name:'Сохранить',exact:true}).click();await page.locator('#online-notes-panel').getByText('Изменено',{exact:true}).waitFor();
  page.once('dialog',d=>d.accept());await page.locator('#online-notes-panel').getByRole('button',{name:'Удалить'}).click();await until(page,()=>window.__testNotes().length===0&&!document.querySelector('#chapter-content mark[data-note-color]'));
+ // Paid chapter regression: CSS override cannot expose or select closed-shadow text.
+ await page.evaluate(async({fixture})=>{_cache.books[0].access_enabled=true;await _openChapterInner(fixture.id,0);},{fixture});
+ await page.locator('#chapter-content.protected p[data-p]').first().waitFor();
+ const protectedResult=await page.evaluate(()=>{
+  const body=document.querySelector('#chapter-content'),p=body.querySelector('p[data-p]'),ink=paragraphTextRoot(p);
+  const css=document.createElement('style');css.textContent='*{user-select:text!important;-webkit-user-select:text!important}';document.head.append(css);
+  const result={closed:p.firstElementChild.shadowRoot===null,hidden:body.textContent.trim()==='',text:ink.textContent.length>10,visible:p.getBoundingClientRect().height>0,blocked:getComputedStyle(ink).userSelect==='none',context:!ink.dispatchEvent(new Event('contextmenu',{bubbles:true,cancelable:true,composed:true}))};css.remove();return result;
+ });
+ assert.ok(Object.values(protectedResult).every(Boolean),JSON.stringify(protectedResult));
+ await page.evaluate(()=>{RS.mode='horizontal';applyRS(true);});
+ await until(page,()=>onlinePager.isEnabled()&&onlinePager.total()>1);
+ await page.evaluate(()=>{onlinePager.show(0);onlinePager.step(1);});assert.equal(await page.evaluate(()=>onlinePager.current()),2);
+ await page.evaluate(()=>{RS.mode='vertical';applyRS(true);showPageRaw('main');});
+ assert.equal(await page.locator('#chapter-content p[data-p]').count(),0);
+ await page.evaluate(()=>{_cache.books[0].access_enabled=false;});
+ console.log('PASS: '+label+' paid reading isolation, CSS override, copy guard, paging and cleanup');
  // Navigation regression: from an account, saved works must not share the forum scroll surface.
  await page.evaluate(({fixture})=>{_cache['saved_'+currentUser.uid]=[{id:fixture.id,title:fixture.title,author:fixture.author}];renderSaved();showPage('profile');renderProfile();},{fixture});
  for(const width of [320,375,390,812]){

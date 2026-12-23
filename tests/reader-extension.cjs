@@ -12,7 +12,7 @@ const html='<!doctype html><meta charset=utf-8><style>body{font:24px serif;paddi
  assert.ok(dir);
  let ctx;
  try{
-  ctx=await chromium.launchPersistentContext('',{headless:true,ignoreDefaultArgs:['--disable-extensions'],args:['--disable-extensions-except='+dir,'--load-extension='+dir,'--no-sandbox','--disable-dev-shm-usage','--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1']});
+  ctx=await chromium.launchPersistentContext('',{channel:'chromium',headless:true,ignoreDefaultArgs:['--disable-extensions'],args:['--disable-extensions-except='+dir,'--load-extension='+dir,'--no-sandbox','--disable-dev-shm-usage','--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1']});
   await ctx.route('**/*',r=>new URL(r.request().url()).origin===url?r.continue():r.abort());
   const worker=ctx.serviceWorkers()[0]||await ctx.waitForEvent('serviceworker',{timeout:15000});
   await worker.evaluate(async()=>chrome.storage.local.set({service:{whitelistMode:true,whitelist:['127.0.0.1'],blacklist:[]}}));

@@ -69,7 +69,7 @@ async function onlineControls(browser,label,origin){
  await page.locator('#online-notes-panel').getByRole('button',{name:'Изменить'}).click();await page.getByRole('textbox',{name:'Текст заметки'}).fill('Изменено');await page.locator('#online-note-editor').getByRole('button',{name:'Сохранить',exact:true}).click();await page.locator('#online-notes-panel').getByText('Изменено',{exact:true}).waitFor();
  page.once('dialog',d=>d.accept());await page.locator('#online-notes-panel').getByRole('button',{name:'Удалить'}).click();await until(page,()=>window.__testNotes().length===0&&!document.querySelector('#chapter-content mark[data-note-color]'));
  // Paid chapter regression: CSS override cannot expose or select closed-shadow text.
- await page.evaluate(async({fixture})=>{_cache.books[0].access_enabled=true;await _openChapterInner(fixture.id,0);},{fixture});
+ await page.evaluate(async({fixture,long})=>{_cache.books[0].access_enabled=true;sb.rpc=async(name)=>name==='get_chapter_text'?{data:[{text:long,img:null}],error:null}:{data:null,error:null};await _openChapterInner(fixture.id,0);},{fixture,long});
  await page.locator('#chapter-content.protected p[data-p]').first().waitFor();
  const protectedResult=await page.evaluate(()=>{
   const body=document.querySelector('#chapter-content'),p=body.querySelector('p[data-p]'),ink=paragraphTextRoot(p);

@@ -68,10 +68,10 @@ async function onlineControls(browser,label,origin){
  assert.equal(await page.locator('#online-notes-panel script').count(),0);
  await page.locator('#online-notes-panel').getByRole('button',{name:'Изменить'}).click();await page.getByRole('textbox',{name:'Текст заметки'}).fill('Изменено');await page.locator('#online-note-editor').getByRole('button',{name:'Сохранить',exact:true}).click();await page.locator('#online-notes-panel').getByText('Изменено',{exact:true}).waitFor();
  page.once('dialog',d=>d.accept());await page.locator('#online-notes-panel').getByRole('button',{name:'Удалить'}).click();await until(page,()=>window.__testNotes().length===0&&!document.querySelector('#chapter-content mark[data-note-color]'));
- // Free chapters retain note selection but ordinary copy is guarded.
+ // Public works retain selection and ordinary copy, independently of paid-reader protection.
  const freeProtection=await page.evaluate(()=>{
    const c=document.querySelector('#chapter-content'),p=c.querySelector('p[data-p]');
-   return {guarded:c.classList.contains('copy-guarded'),selectable:!c.classList.contains('protected')&&p.dispatchEvent(new Event('selectstart',{bubbles:true,cancelable:true})),copyBlocked:!p.dispatchEvent(new Event('copy',{bubbles:true,cancelable:true}))};
+   return {unguarded:!c.classList.contains('copy-guarded'),selectable:!c.classList.contains('protected')&&p.dispatchEvent(new Event('selectstart',{bubbles:true,cancelable:true})),copyAllowed:p.dispatchEvent(new Event('copy',{bubbles:true,cancelable:true}))};
  });
  assert.ok(Object.values(freeProtection).every(Boolean),JSON.stringify(freeProtection));
  assert.equal(await page.evaluate(()=>isExpiredSessionError({code:'refresh_token_not_found'})&&!isExpiredSessionError({code:'network_error'})),true);

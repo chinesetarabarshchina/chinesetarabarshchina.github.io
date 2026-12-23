@@ -82,6 +82,7 @@ async function authDeadline(promise,ms=15000){
   try{return await Promise.race([promise,new Promise((_,reject)=>{timer=setTimeout(()=>reject(new Error('Таймаут подключения')),ms);})]);}
   finally{clearTimeout(timer);}
 }
+function isExpiredSessionError(error){return ['refresh_token_not_found','refresh_token_already_used','session_not_found','session_expired'].includes(error?.code)||error?.name==='AuthSessionMissingError';}
 async function retryAccountCheck(){
   if(_authRetryBusy||currentUser)return;
   _authRetryBusy=true;_navAuthState='loading';renderNav();
@@ -93,7 +94,16 @@ async function retryAccountCheck(){
     const session=data?.session||null;
     _liveAccessToken=session;
     await handleAuthChange('RETRY_SESSION',session,++_authRevision);
-  }catch(e){if(!currentUser&&revision===_authRevision)authFailure();}
+  }catch(e){
+    if(!currentUser&&revision===_authRevision){
+      if(isExpiredSessionError(e)){
+        // Supabase discards non-retryable refresh tokens itself. Do not clear other sessions or retry forever.
+        _liveAccessToken=null;
+        await handleAuthChange('SIGNED_OUT',null,++_authRevision);
+        if(!currentUser){openAuthModal('login');showMsg(document.getElementById('login-msg'),'Срок действия сессии истёк. Войдите снова.','error');}
+      }else authFailure();
+    }
+  }
   finally{_authRetryBusy=false;if(!currentUser&&_navAuthState==='loading')authFailure();}
 }
 let editingChapterId=null, editingBookId=null, editingBlogId=null;
@@ -1145,7 +1155,10 @@ function renderChapterBody(content,imgHtml,chapterHtml,protect){
     const host=document.createElement('span'),root=host.attachShadow({mode:'closed'});
     const style=document.createElement('style');
     style.textContent=':host{display:inline!important} .protected-ink,.protected-ink *{-webkit-user-select:none!important;user-select:none!important;-webkit-touch-callout:none!important} mark[data-note-color]{color:inherit;border-radius:2px;box-decoration-break:clone;-webkit-box-decoration-break:clone} mark[data-note-color=gold]{background:#e8c65c85} mark[data-note-color=rose]{background:#f58aa58a} mark[data-note-color=mint]{background:#80c8a58f} mark[data-note-color=blue]{background:#79b8e88a} @media print{.protected-ink{display:none!important}}';
-    const ink=document.createElement('span');ink.className='protected-ink';ink.append(...p.childNodes);
+    const ink=document.createElement('span');ink.className='protected-ink';
+    // WebKit can expose only the prefixed selection property; inline guards also survive stylesheet overrides.
+    ink.style.setProperty('-webkit-user-select','none','important');ink.style.setProperty('user-select','none','important');ink.style.setProperty('-webkit-touch-callout','none','important');
+    ink.append(...p.childNodes);
     for(const event of ['copy','cut','dragstart','contextmenu','selectstart'])root.addEventListener(event,e=>e.preventDefault(),true);
     root.append(style,ink);protectedParagraphs.set(p,ink);p.append(host);
   }
@@ -1153,14 +1166,15 @@ function renderChapterBody(content,imgHtml,chapterHtml,protect){
 }
 // запрет копирования в платных главах
 ['copy','cut','dragstart','contextmenu','selectstart'].forEach(ev=>document.addEventListener(ev,e=>{
-  const c=document.querySelector('#chapter-content.protected'),s=window.getSelection();if(c&&(e.target?.closest?.('#chapter-content.protected')||(s?.anchorNode&&c.contains(s.anchorNode)))) e.preventDefault();
+  const selector=['contextmenu','selectstart'].includes(ev)?'#chapter-content.protected':'#chapter-content.protected, #chapter-content.copy-guarded';
+  const c=document.querySelector(selector),s=window.getSelection();if(c&&(e.target?.closest?.(selector)||(s?.anchorNode&&c.contains(s.anchorNode)))) e.preventDefault();
 },true));
 document.addEventListener('keydown',e=>{
-  const _pc=document.querySelector('#chapter-content.protected');
+  const _pc=document.querySelector('#chapter-content.protected, #chapter-content.copy-guarded');
   if(!_pc||!_pc.offsetParent) return;
   const _t=e.target; if(_t&&(_t.tagName==='INPUT'||_t.tagName==='TEXTAREA'||_t.isContentEditable)) return;
   const k=(e.key||'').toLowerCase();
-  if((e.ctrlKey||e.metaKey)&&['c','x','a','s','p','u'].includes(k)) e.preventDefault();
+  if((e.ctrlKey||e.metaKey)&&(['c','x','s','p','u'].includes(k)||(k==='a'&&_pc.classList.contains('protected')))) e.preventDefault();
 },true);
 // Old unscoped code caches could be inherited by a different account. Do not migrate them.
 try{localStorage.removeItem('_bookCodes');localStorage.removeItem('_unlockedBooks');}catch(_){}
@@ -1767,7 +1781,7 @@ async function _openChapterInner(bookId,chapIdx){
   onlinePager?.mode(false);
 
   // Загружаем полный текст главы (доступно всем — anon RLS должна разрешать SELECT)
-  const loadingBody=document.getElementById('chapter-content');loadingBody.classList.remove('protected');loadingBody.style.backgroundImage='';loadingBody.innerHTML='<p style="color:var(--muted)">Загрузка...</p>';
+  const loadingBody=document.getElementById('chapter-content');loadingBody.classList.remove('protected','copy-guarded');loadingBody.style.backgroundImage='';loadingBody.innerHTML='<p style="color:var(--muted)">Загрузка...</p>';
   let _rpc;
   try{_rpc=await sb.rpc('get_chapter_text',{p_chapter_id:String(ch.id),p_code:getBookCode(bookId)});}
   catch(e){_rpc={data:null,error:{message:e?.message||'Ошибка подключения'}};}
@@ -1816,11 +1830,13 @@ async function _openChapterInner(bookId,chapIdx){
   markRead(bookId,chapIdx,ch.id);
   recordCatalogStage(bookId,'read');
   trackPreviewBoundary(bookId,chapIdx);
-  const fullText = chFull.text;
-  const imgHtml = safeImg(chFull.img) ? '<img src="'+safeImg(chFull.img)+'" class="chapter-img" alt="">' : '';
-  const paras=(fullText||'').split('\n\n').map(p=>p.trim()).filter(Boolean);
   const _paid=!!(b&&b.access_enabled);
   const _wm=_paid?wmEncode(currentUser?String(currentUser.uid).replace(/-/g,''):'guest'):'';
+  // The server already marks the raw paid response. Reapply the same legacy display mark
+  // at its previous position so existing paragraph hashes and reading positions stay stable.
+  const fullText = _wm?String(chFull.text||'').split(_wm).join(''):chFull.text;
+  const imgHtml = safeImg(chFull.img) ? '<img src="'+safeImg(chFull.img)+'" class="chapter-img" alt="">' : '';
+  const paras=(fullText||'').split('\n\n').map(p=>p.trim()).filter(Boolean);
   const chapterHtml=paras.map((t,i)=>{
     let h=esc(t).replace(/\n/g,'<br>');
     if(_wm&&i%4===0){ const k=h.indexOf(' ',Math.min(40,h.length>>1)); h=k>0?h.slice(0,k)+_wm+h.slice(k):h+_wm; }
@@ -1829,6 +1845,7 @@ async function _openChapterInner(bookId,chapIdx){
   const _cc=document.getElementById('chapter-content');
   const _protect=_paid&&!(currentUser&&currentUser.role==='admin');
   _cc.classList.toggle('protected',_protect);
+  _cc.classList.toggle('copy-guarded',!(currentUser&&currentUser.role==='admin'));
   if(_protect&&currentUser){
     const _e=String(currentUser.email).replace(/[<>&"]/g,'');
     const _svg='<svg xmlns="http://www.w3.org/2000/svg" width="320" height="200"><text x="10" y="120" transform="rotate(-20 160 100)" font-family="sans-serif" font-size="13" fill="rgba(120,90,60,0.07)">'+_e+'</text></svg>';
@@ -1992,7 +2009,7 @@ function jumpToSection(target,animate=false){
 for(const type of ['touchstart','wheel','pointerdown','keydown'])window.addEventListener(type,cancelSectionJump,{passive:true,capture:true});
 function showPageRaw(name,options={}){
   cancelSectionJump();
-  if(name!=='chapter'){onlineNotesReset();flushReadPosition(true);onlinePager?.mode(false);const body=document.getElementById('chapter-content');if(body?.classList.contains('protected')){body.replaceChildren();body.classList.remove('protected');body.style.backgroundImage='';}++_chapterRequest;++_commentsLoadId;++_reactionLoadId;_reactChapterId=null;_posChapter=null;clearTimeout(_posTimer);}
+  if(name!=='chapter'){onlineNotesReset();flushReadPosition(true);onlinePager?.mode(false);const body=document.getElementById('chapter-content');if(body&&(body.classList.contains('protected')||body.classList.contains('copy-guarded'))){body.replaceChildren();body.classList.remove('protected','copy-guarded');body.style.backgroundImage='';}++_chapterRequest;++_commentsLoadId;++_reactionLoadId;_reactChapterId=null;_posChapter=null;clearTimeout(_posTimer);}
   if(name!=='forum-thread'){++_forumLoadId;unsubForumPosts();_currentThreadId=null;_forumAttachFiles.reply=[];}
   if(name!=='profile'){resetProfilePasswordForm();resetAdminMfaSetup();const w=document.getElementById('translator-workspace');if(w){w.hidden=true;w.replaceChildren();}}
   if(name!=='admin')clearExtendedAdmin();
@@ -4231,7 +4248,7 @@ async function saveOfflineBook(bookId){
   guard();await L.reconcileBook(L.PUBLIC,{id:bookId,title:book.title,author:book.author,preview:paid},publicTarget);guard();
   if(privateCopy){await L.reconcileBook(owner,{id:bookId,title:book.title,author:book.author,preview:false},target);guard();}
   if(!target.length)throw new Error(preview?'Для сохранения этой книги сначала приобретите доступ и войдите в аккаунт.':'Нет опубликованных глав для сохранения.');
-  if('serviceWorker' in navigator){const reg=await navigator.serviceWorker.getRegistration();if(!reg?.active||!('caches' in window)||!(await caches.match('/offline.html'))||!(await caches.match('/offline-store.js?v=10'))||!(await caches.match('/offline-reader.js?v=12'))||!(await caches.match('/offline-reader.css?v=10'))||!(await caches.match('/reader-controls.css?v=2')))throw new Error('Офлайн-приложение ещё не готово. Перезагрузите страницу и повторите.');}
+  if('serviceWorker' in navigator){const reg=await navigator.serviceWorker.getRegistration();if(!reg?.active||!('caches' in window)||!(await caches.match('/offline.html'))||!(await caches.match('/offline-store.js?v=10'))||!(await caches.match('/offline-reader.js?v=13'))||!(await caches.match('/offline-reader.css?v=11'))||!(await caches.match('/reader-controls.css?v=2')))throw new Error('Офлайн-приложение ещё не готово. Перезагрузите страницу и повторите.');}
   else throw new Error('Этот браузер не поддерживает офлайн-приложение.');
   await L.persist();guard();
   const existing=new Set((await L.chapters(owner,String(bookId))).map(c=>c.id));

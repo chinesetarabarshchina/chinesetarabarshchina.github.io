@@ -68,13 +68,20 @@ async function onlineControls(browser,label,origin){
  assert.equal(await page.locator('#online-notes-panel script').count(),0);
  await page.locator('#online-notes-panel').getByRole('button',{name:'Изменить'}).click();await page.getByRole('textbox',{name:'Текст заметки'}).fill('Изменено');await page.locator('#online-note-editor').getByRole('button',{name:'Сохранить',exact:true}).click();await page.locator('#online-notes-panel').getByText('Изменено',{exact:true}).waitFor();
  page.once('dialog',d=>d.accept());await page.locator('#online-notes-panel').getByRole('button',{name:'Удалить'}).click();await until(page,()=>window.__testNotes().length===0&&!document.querySelector('#chapter-content mark[data-note-color]'));
+ // Free chapters retain note selection but ordinary copy is guarded.
+ const freeProtection=await page.evaluate(()=>{
+   const c=document.querySelector('#chapter-content'),p=c.querySelector('p[data-p]');
+   return {guarded:c.classList.contains('copy-guarded'),selectable:!c.classList.contains('protected')&&p.dispatchEvent(new Event('selectstart',{bubbles:true,cancelable:true})),copyBlocked:!p.dispatchEvent(new Event('copy',{bubbles:true,cancelable:true}))};
+ });
+ assert.ok(Object.values(freeProtection).every(Boolean),JSON.stringify(freeProtection));
+ assert.equal(await page.evaluate(()=>isExpiredSessionError({code:'refresh_token_not_found'})&&!isExpiredSessionError({code:'network_error'})),true);
  // Paid chapter regression: CSS override cannot expose or select closed-shadow text.
  await page.evaluate(async({fixture,long})=>{_cache.books[0].access_enabled=true;sb.rpc=async(name)=>name==='get_chapter_text'?{data:[{text:long,img:null}],error:null}:{data:null,error:null};await _openChapterInner(fixture.id,0);},{fixture,long});
  await page.locator('#chapter-content.protected p[data-p]').first().waitFor();
  const protectedResult=await page.evaluate(()=>{
   const body=document.querySelector('#chapter-content'),p=body.querySelector('p[data-p]'),ink=paragraphTextRoot(p);
   const css=document.createElement('style');css.textContent='*{user-select:text!important;-webkit-user-select:text!important}';document.head.append(css);
-  const result={closed:p.firstElementChild.shadowRoot===null,hidden:body.textContent.trim()==='',text:ink.textContent.length>10,visible:p.getBoundingClientRect().height>0,blocked:getComputedStyle(ink).userSelect==='none',context:!ink.dispatchEvent(new Event('contextmenu',{bubbles:true,cancelable:true,composed:true}))};css.remove();return result;
+  const result={closed:p.firstElementChild.shadowRoot===null,hidden:body.textContent.trim()==='',text:ink.textContent.length>10,visible:p.getBoundingClientRect().height>0,blocked:(()=>{const cs=getComputedStyle(ink);const standard=cs.getPropertyValue('user-select'),webkit=cs.getPropertyValue('-webkit-user-select');return (standard||webkit)==='none'&&(!webkit||webkit==='none');})(),context:!ink.dispatchEvent(new Event('contextmenu',{bubbles:true,cancelable:true,composed:true})),copy:!ink.dispatchEvent(new Event('copy',{bubbles:true,cancelable:true,composed:true})),select:!ink.dispatchEvent(new Event('selectstart',{bubbles:true,cancelable:true,composed:true}))};css.remove();return result;
  });
  assert.ok(Object.values(protectedResult).every(Boolean),JSON.stringify(protectedResult));
  await page.evaluate(()=>{RS.mode='horizontal';applyRS(true);});

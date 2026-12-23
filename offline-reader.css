@@ -66,3 +66,5 @@ html.focus-reading #reader>.page-controls{padding-top:0}
 html.focus-reading #reader>#reading-progress,html.focus-reading #reader>.chapter-controls{display:none}
 .page-measure{--page-inset:min(var(--reading-margin),12vw)}
 @media(max-width:360px){#reader-bar button.reader-icon{min-width:36px;width:40px;height:42px;padding:7px}.reader-icon svg{width:21px;height:21px}.reader-title{padding:4px 9px}.settings-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}}
+
+@media print{#reader #text,#search-results,.annotation-excerpt{display:none!important}}

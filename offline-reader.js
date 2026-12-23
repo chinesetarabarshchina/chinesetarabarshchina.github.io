@@ -70,7 +70,7 @@ window.addEventListener('storage',e=>{if(e.key===null||e.key===L.MARK||e.key===L
 document.addEventListener('visibilitychange',verifyIdentity);
 window.addEventListener('pageshow',verifyIdentity);
 setInterval(verifyIdentity,30000);
-['copy','cut','dragstart'].forEach(ev=>document.addEventListener(ev,e=>{const protectedText=$('text').classList.contains('protected')&&$('text');const sel=window.getSelection();if(protectedText&&(e.target.closest?.('#text.protected, #search-results, .annotation-excerpt')||(sel?.anchorNode&&(protectedText.contains(sel.anchorNode)||$('search-results').contains(sel.anchorNode)||sel.anchorNode.parentElement?.closest?.('.annotation-excerpt')))))e.preventDefault();}));
+['copy','cut','dragstart'].forEach(ev=>document.addEventListener(ev,e=>{const protectedText=active&&$('text');const sel=window.getSelection();if(protectedText&&(e.target.closest?.('#text, #search-results, .annotation-excerpt')||(sel?.anchorNode&&(protectedText.contains(sel.anchorNode)||$('search-results').contains(sel.anchorNode)||sel.anchorNode.parentElement?.closest?.('.annotation-excerpt')))))e.preventDefault();},true));
 // Local book search. Decrypt only saved chapters, do not persist query or snippets.
 function closeSearch(){++searchJob;$('search-panel').hidden=true;$('search-toggle').setAttribute('aria-expanded','false');$('search-results').replaceChildren();$('search-query').value='';$('search-status').textContent='';$('search-run').disabled=false;}
 $('search-toggle').onclick=()=>{if(toggleDrawer('search-panel','search-toggle'))$('search-query').focus();};

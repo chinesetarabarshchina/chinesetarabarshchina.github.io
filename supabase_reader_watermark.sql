@@ -13,6 +13,7 @@ DECLARE
   n10 int := 0;
   n1d int := 0;
   nip int := 0;
+  n_guest_day int := 0;
   v_hex text;
   v_wm text := chr(65279);
   v_alphabet text[] := ARRAY[chr(8203),chr(8204),chr(8205),chr(8288)];
@@ -52,8 +53,10 @@ BEGIN
 
   SELECT coalesce(b.access_enabled,false) INTO v_paid FROM public.books b WHERE b.id=c.book_id;
   IF v_paid AND NOT v_admin THEN
+    -- Guests without a network address share a bounded fallback bucket.
+    v_ip:=coalesce(nullif(v_ip,''),'unknown');
     -- Lock in a consistent order, so parallel requests cannot race the counters.
-    IF v_ip IS NOT NULL AND v_ip<>'unknown' THEN
+    IF v_ip<>'unknown' OR v_uid IS NULL THEN
       PERFORM pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('chapter-reads-ip:'||v_ip,0));
     END IF;
     IF v_uid IS NOT NULL THEN
@@ -62,9 +65,14 @@ BEGIN
       SELECT count(*) INTO n1d FROM public.chapter_reads r WHERE r.user_id=v_uid AND r.at>now()-interval '1 day';
       IF n10>=30 OR n1d>=300 THEN RAISE EXCEPTION 'rate_limited'; END IF;
     END IF;
-    IF v_ip IS NOT NULL AND v_ip<>'unknown' THEN
+    IF v_ip<>'unknown' OR v_uid IS NULL THEN
       SELECT count(*) INTO nip FROM public.chapter_reads r WHERE r.ip=v_ip AND r.at>now()-interval '10 minutes';
       IF nip>=120 THEN RAISE EXCEPTION 'rate_limited'; END IF;
+      IF v_uid IS NULL THEN
+        SELECT count(*) INTO n_guest_day FROM public.chapter_reads r
+        WHERE r.ip=v_ip AND r.user_id IS NULL AND r.at>now()-interval '1 day';
+        IF n_guest_day>=300 THEN RAISE EXCEPTION 'rate_limited'; END IF;
+      END IF;
     END IF;
     INSERT INTO public.chapter_reads(user_id,ip,book_id,chapter_id) VALUES(v_uid,v_ip,c.book_id::text,p_chapter_id);
     IF random()<0.02 THEN DELETE FROM public.chapter_reads WHERE at<now()-interval '3 days'; END IF;

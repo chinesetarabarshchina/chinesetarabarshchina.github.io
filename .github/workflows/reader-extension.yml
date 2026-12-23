@@ -1,0 +1,35 @@
+name: Real copy-extension isolation test
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'tests/reader-extension.cjs'
+      - '.github/workflows/reader-extension.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  isolated:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: |
+          npm install --no-save --ignore-scripts playwright@1.58.2
+          npx playwright install --with-deps chromium
+      - name: Fetch and verify exact Chrome Web Store package
+        run: |
+          curl -fLsS --max-time 60 'https://clients2.google.com/service/update2/crx?response=redirect&prodversion=131.0.0.0&acceptformat=crx2,crx3&x=id%3Dmmpljcghnbpkokhbkmfdmoagllopfmlm%26uc' -o "$RUNNER_TEMP/extension.crx"
+          echo "1d37f9cf99bcf05f528af6cf244186cdddd23836f48edc5a7156396780d7d83e  $RUNNER_TEMP/extension.crx" | sha256sum -c -
+          python - "$RUNNER_TEMP" <<'PY'
+          import json, pathlib, sys, zipfile
+          root=pathlib.Path(sys.argv[1])
+          with zipfile.ZipFile(root/'extension.crx') as z:
+              assert json.loads(z.read('manifest.json'))['version']=='1.1.13'
+              assert all(not pathlib.PurePosixPath(i.filename).is_absolute() and '..' not in pathlib.PurePosixPath(i.filename).parts for i in z.infolist())
+              z.extractall(root/'copy-extension')
+          PY
+      - name: Run isolated test on synthetic text only
+        run: EXTENSION_DIR="$RUNNER_TEMP/copy-extension" node tests/reader-extension.cjs

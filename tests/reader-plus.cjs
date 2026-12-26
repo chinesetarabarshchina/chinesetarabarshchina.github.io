@@ -12,19 +12,21 @@ const html='<!doctype html><meta charset=utf-8><style>body{font:24px serif;paddi
  assert.ok(dir);
  let browser;
  try{
-  browser=await puppeteer.launch({headless:true,enableExtensions:true,pipe:true,args:['--no-sandbox','--disable-dev-shm-usage','--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1']});
+  browser=await puppeteer.launch({headless:false,protocolTimeout:20000,timeout:20000,enableExtensions:true,pipe:true,args:['--no-sandbox','--disable-dev-shm-usage','--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1']});
+  console.log('Browser launched; installing CRX contents');
   const installed=await browser.installExtension(dir);
+  console.log('Extension installed');
   const extension=typeof installed==='string'?(await browser.extensions()).get(installed):installed;
   assert.ok(extension&&typeof extension.triggerAction==='function');
   assert.equal(extension.version,'4.3.13');
   const p=await browser.newPage();await p.setViewport({width:1000,height:700});
   await p.setRequestInterception(true);
   p.on('request',r=>{if(r.isInterceptResolutionHandled())return;new URL(r.url()).origin===url?r.continue():r.abort();});
-  p.on('pageerror',e=>console.log('fixture error:',e.message));await p.goto(url,{waitUntil:'load'});
+  p.on('pageerror',e=>console.log('fixture error:',e.message));await p.goto(url,{waitUntil:'load',timeout:15000});console.log('Fixture ready');
   const drag=async(selector)=>{const bbox=await (await p.$(selector)).boundingBox();await p.mouse.move(bbox.x+2,bbox.y+bbox.height/2);await p.mouse.down();await p.mouse.move(bbox.x+bbox.width-5,bbox.y+bbox.height/2,{steps:10});await p.mouse.up();return p.evaluate(()=>window.getSelection().toString().length);};
   assert.equal(await drag('#ordinary'),0,'Ordinary sample was not initially restricted');
   await p.evaluate(()=>window.getSelection().removeAllRanges());
-  await extension.triggerAction(p);
+  console.log('Triggering real toolbar action');await extension.triggerAction(p);console.log('Toolbar action completed');
   let length=0;
   for(let i=0;i<20&&!length;i++){await new Promise(r=>setTimeout(r,500));length=await drag('#ordinary');}
   assert.ok(length>0,'Actual toolbar action did not enable selecting ordinary locked text');

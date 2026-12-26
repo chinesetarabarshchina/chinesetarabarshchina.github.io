@@ -8,18 +8,18 @@ const html='<!doctype html><meta charset=utf-8><style>body{font:24px serif;paddi
 (async()=>{
  const server=http.createServer((q,r)=>{if(q.url==='/slow.png'){setTimeout(()=>{r.writeHead(200,{'Content-Type':'image/png'});r.end(Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=','base64'))},1500);return;}r.writeHead(200,{'Content-Type':'text/html'});r.end(html)});
  await new Promise(r=>server.listen(0,'127.0.0.1',r));
- const url='http://127.0.0.1:'+server.address().port,dir=process.env.EXTENSION_DIR;
+ const url='http://reader-fixture.test:'+server.address().port,dir=process.env.EXTENSION_DIR;
  assert.ok(dir);
  let browser;
  try{
-  browser=await puppeteer.launch({headless:false,protocolTimeout:20000,timeout:20000,enableExtensions:true,pipe:true,args:['--no-sandbox','--disable-dev-shm-usage','--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1']});
+  browser=await puppeteer.launch({headless:false,protocolTimeout:20000,timeout:20000,enableExtensions:true,pipe:true,args:['--no-sandbox','--disable-dev-shm-usage','--host-resolver-rules=MAP reader-fixture.test 127.0.0.1, MAP * ~NOTFOUND, EXCLUDE 127.0.0.1']});
   console.log('Browser launched; installing CRX contents');
   const installed=await browser.installExtension(dir);
   console.log('Extension installed');
   const extension=typeof installed==='string'?(await browser.extensions()).get(installed):installed;
   assert.ok(extension&&typeof extension.triggerAction==='function');
   assert.equal(extension.version,'4.3.13');
-  const p=await browser.newPage();await p.setViewport({width:1000,height:700});
+  const p=await browser.newPage();await p.bringToFront();await p.setViewport({width:1000,height:700});
   await p.setRequestInterception(true);
   p.on('request',r=>{if(r.isInterceptResolutionHandled())return;new URL(r.url()).origin===url?r.continue():r.abort();});
   p.on('pageerror',e=>console.log('fixture error:',e.message));await p.goto(url,{waitUntil:'load',timeout:15000});console.log('Fixture ready');
@@ -27,6 +27,8 @@ const html='<!doctype html><meta charset=utf-8><style>body{font:24px serif;paddi
   assert.equal(await p.$eval('#ordinary',e=>getComputedStyle(e).userSelect),'none','Ordinary sample was not initially restricted');
   await p.evaluate(()=>window.getSelection().removeAllRanges());
   console.log('Triggering real toolbar action');await extension.triggerAction(p);console.log('Toolbar action completed');
+  await p.reload({waitUntil:'load',timeout:15000});
+  console.log('Reloaded test domain; selection style:',await p.$eval('#ordinary',e=>getComputedStyle(e).userSelect));
   await p.waitForFunction(()=>getComputedStyle(document.querySelector('#ordinary')).userSelect!=='none',{timeout:15000});
   console.log('Ordinary selection restriction lifted by extension');
   const length=await drag('#ordinary');

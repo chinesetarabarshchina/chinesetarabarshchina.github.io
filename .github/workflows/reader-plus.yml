@@ -1,0 +1,52 @@
+name: Allow Copy Plus and history audit
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'site-app.js'
+      - 'tests/reader-plus.cjs'
+      - 'tests/history-audit.py'
+      - '.github/workflows/reader-plus.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  extension:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: |
+          npm install --no-save --ignore-scripts playwright@1.58.2
+          npx playwright install --with-deps chromium
+      - name: Fetch exact Chrome Web Store package
+        run: |
+          curl -fLsS --max-time 60 'https://clients2.google.com/service/update2/crx?response=redirect&prodversion=131.0.0.0&acceptformat=crx2,crx3&x=id%3Dajhbdcgfhlhhmocddefknjjkejcfpbnj%26uc' -o "$RUNNER_TEMP/extension.crx"
+          sha256sum "$RUNNER_TEMP/extension.crx"
+          python - "$RUNNER_TEMP" <<'PY'
+          import json, pathlib, sys, zipfile, struct
+          root=pathlib.Path(sys.argv[1])
+          data=(root/'extension.crx').read_bytes()
+          assert data[:4]==b'Cr24' and struct.unpack_from('<I',data,4)[0]==3
+          header=data[12:12+struct.unpack_from('<I',data,8)[0]]
+          expected=bytes.fromhex(''.join(format(ord(c)-97,'x') for c in 'ajhbdcgfhlhhmocddefknjjkejcfpbnj'))
+          assert b'\x0a\x10'+expected in header, 'Unexpected CRX3 identifier'
+          with zipfile.ZipFile(root/'extension.crx') as z:
+              manifest=json.loads(z.read('manifest.json'))
+              print('Version:',manifest['version'])
+              assert all(not pathlib.PurePosixPath(i.filename).is_absolute() and '..' not in pathlib.PurePosixPath(i.filename).parts for i in z.infolist())
+              z.extractall(root/'copy-extension')
+          PY
+      - name: Run real extension on synthetic fixture only
+        run: EXTENSION_DIR="$RUNNER_TEMP/copy-extension" node tests/reader-plus.cjs
+  history:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - run: python tests/history-audit.py

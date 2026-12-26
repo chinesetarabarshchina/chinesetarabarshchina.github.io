@@ -3,6 +3,7 @@ on:
   push:
     branches: [main]
     paths:
+      - 'site-app.js'
       - 'tests/reader-extension.cjs'
       - '.github/workflows/reader-extension.yml'
   workflow_dispatch:

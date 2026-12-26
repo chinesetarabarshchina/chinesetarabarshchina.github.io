@@ -1125,7 +1125,7 @@ function wmEncode(hex){
 }
 function wmDecode(text){
   const res=[]; const re=/\uFEFF([\u200B\u200C\u200D\u2060]+)\uFEFF/g; let m;
-  while((m=re.exec(text))){ const s=m[1]; let h=''; for(let i=0;i+1<s.length;i+=2){ h+=((_WM.indexOf(s[i])<<2)|_WM.indexOf(s[i+1])).toString(16);} res.push(h); }
+  while((m=re.exec(text))){ const s=m[1]; if(s.length%2)continue; let h=''; for(let i=0;i+1<s.length;i+=2){ h+=((_WM.indexOf(s[i])<<2)|_WM.indexOf(s[i+1])).toString(16);} res.push(h); }
   return [...new Set(res)];
 }
 async function leakPaste(){
@@ -1137,13 +1137,21 @@ async function adminFindLeaker(){
   const ids=wmDecode(document.getElementById('leak-text').value||'');
   if(!ids.length){ out.innerHTML='<p style="color:var(--red)">Метка не найдена. Возможно, текст перепечатали вручную или сделали скриншот — тогда ищите email на картинке.</p>'; return; }
   let html='';
+  const hasGuestMark=ids.some(h=>/^f[0-9a-f]{32}$/.test(h));
   for(const h of ids){
-    if(h==='guest'||!/^[0-9a-f]{32}$/.test(h)){ html+='<p>Гость без аккаунта (доступ по коду)</p>'; continue; }
+    if(/^f[0-9a-f]{32}$/.test(h)){
+      const mark=h.slice(1).replace(/^(.{8})(.{4})(.{4})(.{4})(.{12})$/,'$1-$2-$3-$4-$5');
+      const {data,error}=await sb.rpc('admin_guest_mark_details',{p_mark:mark});
+      html+='<p><b>Гостевая выдача</b> · '+esc(mark)+'<br>'+(error?'Не удалось проверить метку.':data?esc(data.title||String(data.book_id))+' · глава '+esc(String(data.chapter_id))+'<br>'+esc(new Date(data.issued_at).toLocaleString('ru-RU')):'Запись не найдена или старше 90 дней.')+'<br>Метка указывает на выдачу текста, а не на личность читателя.</p>';
+      continue;
+    }
+    if(h==='e'||h==='guest'){if(!hasGuestMark)html+='<p>Гость без аккаунта (старая общая метка)</p>';continue;}
+    if(!/^[0-9a-f]{32}$/.test(h)){html+='<p>Неизвестный формат метки.</p>';continue;}
     const uid=h.replace(/^(.{8})(.{4})(.{4})(.{4})(.{12})$/,'$1-$2-$3-$4-$5');
     const {data}=await sb.from('users').select('email,nickname').eq('id',uid).maybeSingle();
     html+='<p><b>'+esc(data?data.email:uid)+'</b>'+(data&&data.nickname?' ('+esc(data.nickname)+')':'')+'</p>';
   }
-  out.innerHTML='<p>Текст скопирован из аккаунта:</p>'+html;
+  out.innerHTML='<p>Найденные метки:</p>'+html;
 }
 // Paid text is isolated from ordinary page CSS/DOM. This is friction, not DRM.
 const protectedParagraphs=new WeakMap();
@@ -1831,7 +1839,8 @@ async function _openChapterInner(bookId,chapIdx){
   recordCatalogStage(bookId,'read');
   trackPreviewBoundary(bookId,chapIdx);
   const _paid=!!(b&&b.access_enabled);
-  const _wm=_paid?wmEncode(currentUser?String(currentUser.uid).replace(/-/g,''):'guest'):'';
+  const guestMark=_paid&&!currentUser?wmDecode(String(chFull.text||'')).find(h=>/^f[0-9a-f]{32}$/.test(h)):null;
+  const _wm=_paid?wmEncode(currentUser?String(currentUser.uid).replace(/-/g,''):guestMark||'guest'):'';
   // The server already marks the raw paid response. Reapply the same legacy display mark
   // at its previous position so existing paragraph hashes and reading positions stay stable.
   const fullText = _wm?String(chFull.text||'').split(_wm).join(''):chFull.text;

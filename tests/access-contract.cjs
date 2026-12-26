@@ -11,3 +11,11 @@ const version=boot.match(/const RELEASE='([^']+)'/)[1];assert.ok(html.includes('
 assert.ok(sw.includes('Promise.allSettled')&&sw.includes('GET_SITE_RELEASE')&&site.includes("updateViaCache:'none'"));
 assert.ok(!sw.includes("'/pay.html'")&&!sw.includes("'/shop.html'"));
 console.log('PASS: public metadata contract, protected field exclusion, version agreement, optional-cache recovery, and denied-chat polling guard');
+
+const extract=site.slice(site.indexOf('const _WM='),site.indexOf('async function leakPaste'));
+const {encode,decode}=new Function(extract+';return {encode:wmEncode,decode:wmDecode};')();
+const guest='f123456781234123412341234567890ab';
+assert.deepEqual(decode('sample '+encode(guest)+encode('guest')), [guest,'e']);
+assert.equal(decode(encode(guest))[0],guest);
+assert.ok(site.includes("sb.rpc('admin_guest_mark_details'")&&site.includes('guestMark||\'guest\''));
+console.log('PASS: individual guest watermark round trip and legacy compatibility');

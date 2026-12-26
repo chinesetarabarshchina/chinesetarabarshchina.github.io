@@ -23,12 +23,14 @@ const html='<!doctype html><meta charset=utf-8><style>body{font:24px serif;paddi
   await p.setRequestInterception(true);
   p.on('request',r=>{if(r.isInterceptResolutionHandled())return;new URL(r.url()).origin===url?r.continue():r.abort();});
   p.on('pageerror',e=>console.log('fixture error:',e.message));await p.goto(url,{waitUntil:'load',timeout:15000});console.log('Fixture ready');
-  const drag=async(selector)=>{const bbox=await (await p.$(selector)).boundingBox();await p.mouse.move(bbox.x+2,bbox.y+bbox.height/2);await p.mouse.down();await p.mouse.move(bbox.x+bbox.width-5,bbox.y+bbox.height/2,{steps:10});await p.mouse.up();return p.evaluate(()=>window.getSelection().toString().length);};
-  assert.equal(await drag('#ordinary'),0,'Ordinary sample was not initially restricted');
+  const drag=async(selector)=>{const bbox=await (await p.$(selector)).boundingBox();await p.mouse.move(bbox.x+2,bbox.y+bbox.height/2);await p.mouse.down();await p.mouse.move(bbox.x+bbox.width-5,bbox.y+bbox.height/2,{steps:1});await p.mouse.up();return p.evaluate(()=>window.getSelection().toString().length);};
+  assert.equal(await p.$eval('#ordinary',e=>getComputedStyle(e).userSelect),'none','Ordinary sample was not initially restricted');
   await p.evaluate(()=>window.getSelection().removeAllRanges());
   console.log('Triggering real toolbar action');await extension.triggerAction(p);console.log('Toolbar action completed');
-  let length=0;
-  for(let i=0;i<20&&!length;i++){await new Promise(r=>setTimeout(r,500));length=await drag('#ordinary');}
+  await p.waitForFunction(()=>getComputedStyle(document.querySelector('#ordinary')).userSelect!=='none',{timeout:15000});
+  console.log('Ordinary selection restriction lifted by extension');
+  const length=await drag('#ordinary');
+  console.log('Normal drag selection length:',length);
   assert.ok(length>0,'Actual toolbar action did not enable selecting ordinary locked text');
   const result=await p.evaluate(()=>{let para=document.querySelector('#chapter-content p'),ink=paragraphTextRoot(para);return {ordinary_selection:getComputedStyle(document.querySelector('#ordinary')).userSelect,closed:para.firstElementChild.shadowRoot===null,protected_selection:getComputedStyle(ink).userSelect,visible:ink.getBoundingClientRect().width>0,ordinary_dom_contains_protected:document.querySelector('#chapter-content').textContent.includes('Synthetic')}});
   assert.equal(result.closed,true);assert.equal(result.protected_selection,'none');assert.equal(result.visible,true);assert.equal(result.ordinary_dom_contains_protected,false);

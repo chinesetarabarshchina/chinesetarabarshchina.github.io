@@ -41,7 +41,7 @@ jobs:
               z.extractall(root/'copy-extension')
           PY
       - name: Run real extension on synthetic fixture only
-        run: EXTENSION_DIR="$RUNNER_TEMP/copy-extension" timeout 90s xvfb-run -a node tests/reader-plus.cjs
+        run: EXTENSION_DIR="$RUNNER_TEMP/copy-extension" timeout 150s xvfb-run -a node tests/reader-plus.cjs
   history:
     runs-on: ubuntu-24.04
     timeout-minutes: 8

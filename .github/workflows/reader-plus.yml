@@ -19,12 +19,12 @@ jobs:
         with:
           persist-credentials: false
       - run: |
-          npm install --no-save --ignore-scripts playwright@1.58.2
-          npx playwright install --with-deps chromium
+          npm install --no-save --ignore-scripts puppeteer@26.1.0
+          npx puppeteer browsers install chrome
       - name: Fetch exact Chrome Web Store package
         run: |
           curl -fLsS --max-time 60 'https://clients2.google.com/service/update2/crx?response=redirect&prodversion=131.0.0.0&acceptformat=crx2,crx3&x=id%3Dajhbdcgfhlhhmocddefknjjkejcfpbnj%26uc' -o "$RUNNER_TEMP/extension.crx"
-          sha256sum "$RUNNER_TEMP/extension.crx"
+          echo "1f96c90610bbb8064a191325f520a798960f5834ba2b46a268dcb70224692a52  $RUNNER_TEMP/extension.crx" | sha256sum -c -
           python - "$RUNNER_TEMP" <<'PY'
           import json, pathlib, sys, zipfile, struct
           root=pathlib.Path(sys.argv[1])
@@ -35,6 +35,7 @@ jobs:
           assert b'\x0a\x10'+expected in header, 'Unexpected CRX3 identifier'
           with zipfile.ZipFile(root/'extension.crx') as z:
               manifest=json.loads(z.read('manifest.json'))
+              assert manifest['version']=='4.3.13'
               print('Version:',manifest['version'])
               assert all(not pathlib.PurePosixPath(i.filename).is_absolute() and '..' not in pathlib.PurePosixPath(i.filename).parts for i in z.infolist())
               z.extractall(root/'copy-extension')

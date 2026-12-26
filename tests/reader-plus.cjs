@@ -1,5 +1,5 @@
 // Real Chrome extension test, synthetic text only; no site credentials or real chapters.
-const {chromium}=require('playwright');
+const puppeteer=require('puppeteer');
 const http=require('node:http'), fs=require('node:fs'), assert=require('node:assert/strict');
 const app=fs.readFileSync('site-app.js','utf8');
 const start=app.indexOf('const protectedParagraphs'),end=app.indexOf('// Old unscoped code caches',start);
@@ -10,21 +10,29 @@ const html='<!doctype html><meta charset=utf-8><style>body{font:24px serif;paddi
  await new Promise(r=>server.listen(0,'127.0.0.1',r));
  const url='http://127.0.0.1:'+server.address().port,dir=process.env.EXTENSION_DIR;
  assert.ok(dir);
- let ctx;
+ let browser;
  try{
-  ctx=await chromium.launchPersistentContext('',{channel:'chromium',headless:true,ignoreDefaultArgs:['--disable-extensions'],args:['--disable-extensions-except='+dir,'--load-extension='+dir,'--no-sandbox','--disable-dev-shm-usage','--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1']});
-  await ctx.route(/^https?:\/\//,r=>new URL(r.request().url()).origin===url?r.continue():r.abort());
-  const manifest=JSON.parse(fs.readFileSync(dir+'/manifest.json','utf8'));
-  console.log('Package manifest:',JSON.stringify({name:manifest.name,version:manifest.version,manifest_version:manifest.manifest_version,action:manifest.action||manifest.browser_action||null}));
-  // First try the extension's normal default behaviour. Do not modify the content script or fake activation.
-  const p=await ctx.newPage();p.on('pageerror',e=>console.log('fixture error:',e.message));await p.goto(url,{waitUntil:'load'});
-  try{await p.waitForFunction(()=>getComputedStyle(document.querySelector('#ordinary')).userSelect==='text',null,{timeout:15000});}catch(e){console.log('Activation diagnostic',await p.evaluate(()=>({origin:location.origin,ready:document.readyState,extensionRoot:!!document.querySelector('[id^=extension-]'),select:getComputedStyle(document.querySelector('#ordinary')).userSelect,styles:document.querySelectorAll('style').length})));throw e;}
-  const result=await p.evaluate(()=>{let para=document.querySelector('#chapter-content p'),ink=paragraphTextRoot(para);return {extension_active:getComputedStyle(document.querySelector('#ordinary')).userSelect==='text',closed:para.firstElementChild.shadowRoot===null,protected_selection:getComputedStyle(ink).userSelect,visible:ink.getBoundingClientRect().width>0,ordinary_dom_contains_protected:document.querySelector('#chapter-content').textContent.includes('Synthetic')}});
-  assert.equal(result.extension_active,true);assert.equal(result.closed,true);assert.equal(result.protected_selection,'none');assert.equal(result.visible,true);assert.equal(result.ordinary_dom_contains_protected,false);
-  const drag=async(selector)=>{const bbox=await p.locator(selector).boundingBox();await p.mouse.move(bbox.x+2,bbox.y+bbox.height/2);await p.mouse.down();await p.mouse.move(bbox.x+bbox.width-5,bbox.y+bbox.height/2,{steps:10});await p.mouse.up();return p.evaluate(()=>window.getSelection().toString().length);};
-  result.normal_selection_length=await drag('#ordinary');assert.ok(result.normal_selection_length>0,'Extension did not enable selecting ordinary locked text');
+  browser=await puppeteer.launch({headless:true,enableExtensions:true,pipe:true,args:['--no-sandbox','--disable-dev-shm-usage','--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1']});
+  const installed=await browser.installExtension(dir);
+  const extension=typeof installed==='string'?(await browser.extensions()).get(installed):installed;
+  assert.ok(extension&&typeof extension.triggerAction==='function');
+  assert.equal(extension.version,'4.3.13');
+  const p=await browser.newPage();await p.setViewport({width:1000,height:700});
+  await p.setRequestInterception(true);
+  p.on('request',r=>{if(r.isInterceptResolutionHandled())return;new URL(r.url()).origin===url?r.continue():r.abort();});
+  p.on('pageerror',e=>console.log('fixture error:',e.message));await p.goto(url,{waitUntil:'load'});
+  const drag=async(selector)=>{const bbox=await (await p.$(selector)).boundingBox();await p.mouse.move(bbox.x+2,bbox.y+bbox.height/2);await p.mouse.down();await p.mouse.move(bbox.x+bbox.width-5,bbox.y+bbox.height/2,{steps:10});await p.mouse.up();return p.evaluate(()=>window.getSelection().toString().length);};
+  assert.equal(await drag('#ordinary'),0,'Ordinary sample was not initially restricted');
+  await p.evaluate(()=>window.getSelection().removeAllRanges());
+  await extension.triggerAction(p);
+  let length=0;
+  for(let i=0;i<20&&!length;i++){await new Promise(r=>setTimeout(r,500));length=await drag('#ordinary');}
+  assert.ok(length>0,'Actual toolbar action did not enable selecting ordinary locked text');
+  const result=await p.evaluate(()=>{let para=document.querySelector('#chapter-content p'),ink=paragraphTextRoot(para);return {ordinary_selection:getComputedStyle(document.querySelector('#ordinary')).userSelect,closed:para.firstElementChild.shadowRoot===null,protected_selection:getComputedStyle(ink).userSelect,visible:ink.getBoundingClientRect().width>0,ordinary_dom_contains_protected:document.querySelector('#chapter-content').textContent.includes('Synthetic')}});
+  assert.equal(result.closed,true);assert.equal(result.protected_selection,'none');assert.equal(result.visible,true);assert.equal(result.ordinary_dom_contains_protected,false);
+  result.normal_selection_length=length;
   await p.evaluate(()=>window.getSelection().removeAllRanges());
   result.protected_selection_length=await drag('#chapter-content p');assert.equal(result.protected_selection_length,0,'Protected passage became selectable');
-  console.log('PASS: actual Allow Copy + (default activation), '+JSON.stringify(result));
- }finally{await ctx?.close();server.close()}
+  console.log('PASS: actual Allow Copy + 4.3.13 after toolbar action, '+JSON.stringify(result));
+ }finally{await browser?.close();server.close()}
 })().catch(e=>{console.error(e);process.exitCode=1});

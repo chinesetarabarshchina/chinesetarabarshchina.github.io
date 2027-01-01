@@ -1,5 +1,5 @@
 // Cache static assets only. Never cache requests containing tokens, payments or API responses.
-const CACHE='tarabar-v61-reader-hardening';
+const CACHE='tarabar-v62-csp-hardening';
 const RELEASE='20261227-1';
 const SHELL=['/index.html','/site-boot.js?v=20261227-1','/site-app.js?v=20261227-1','/offline.html','/reader-guide.pdf','/reader-guide-dragon.pdf','/reader-pager.js?v=3','/reader-pager.css?v=2','/reader-controls.css?v=2','/shop-site.css?v=1','/offline-store.js?v=10','/offline-reader.js?v=14','/offline-reader.css?v=12','/vendor/supabase-2.49.4.js','/public-catalog.json','/manifest.webmanifest','/icon-192.png','/icon-512-app.png','/icon-maskable.png'];
 const STATIC=new Set([...SHELL,'/vendor/mammoth-1.6.0.js','/favicon.png']);
